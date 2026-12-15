@@ -1,13 +1,23 @@
-# X2 导购实验台
+# AGIBOT X2 导购系统
 
 武汉赛区 · 武昌万象城 1F · ANNA ABIGAL · 灵犀 X2 旗舰焕新版
-仿真版 0.2.0　｜　[测试结果](docs/仿真回归.md)　｜　[T01–T30 验收映射](docs/验收映射.md)　｜　[接口和接机边界](docs/接口与接机.md)
+
+| 版本 | 使用场景 | 入口 |
+|---|---|---|
+| [三维仿真 v0.2.0](https://github.com/chimeraHHH/agibot-x2-guide/releases/tag/sim-v0.2.0) | macOS 和 Linux，本地模拟导购全流程 | `./sim start` |
+| [PC2 部署 v0.3.0-rc.1](https://github.com/chimeraHHH/agibot-x2-guide/releases/tag/pc2-v0.3.0-rc.1) | 旗舰焕新版 PC2 的 AimDK 容器，终端、ROS 2 语音与可选监督导引 | [上机说明](https://github.com/chimeraHHH/agibot-x2-guide/blob/main/deploy/README.md) |
+
+PC2 版通过 ARM64 软件联测，尚未在实体设备验证。默认不开麦、不发布移动请求，不使用三维场景坐标。`./x2 selftest` 可在没有机器人时运行。打包用 `python3 tools/pack_pc2.py`。公开仓库不包含店方私有数据、访问凭据、智元 SDK 或模型权重。
+
+## 三维仿真
+
+[测试结果](docs/仿真回归.md)　｜　[T01–T30 验收映射](docs/验收映射.md)　｜　[接口和接机边界](docs/接口与接机.md)
 
 **快速开始**　用 Python 3.10 或更新版本，在项目根目录运行 `./sim start`，打开 [本机模拟工作台](http://127.0.0.1:8765/)，点击「运行演示」。macOS 也可以双击 `启动模拟台.command`。默认可离线运行四条规则脚本，配置 Ollama 后增加「大模型口语选品」。
 
 ![本地仿真界面，全部使用示例数据](docs/showroom.png)
 
-本项目用本地 Qwen3、Python、SQLite 和 Three.js 模拟导购流程。三维门店按飞书四张照片的可见结构搭建，尺寸、通行条件和后区拼接均为估算。所有价格、库存、营业时间、设施和路线仍是测试样例。可打字或导入模拟顾客的音频文件，驻足时长和故障由事件注入。程序没有真实机器人、摄像头、麦克风、支付、库存或消息发送接口。测试过程中请使用虚构顾客和问题。
+仿真版用本地 Qwen3、Python、SQLite 和 Three.js 模拟导购流程。三维门店按飞书四张照片的可见结构搭建，尺寸、通行条件和后区拼接均为估算。所有价格、库存、营业时间、设施和路线仍是测试样例。可打字或导入模拟顾客的音频文件，驻足时长和故障由事件注入。仿真程序没有真实机器人、摄像头、麦克风、支付、库存或消息发送接口。测试过程中请使用虚构顾客和问题。
 
 ## 新版先试这三项
 

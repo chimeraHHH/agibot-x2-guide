@@ -16,7 +16,9 @@ jobs:
           ./sim validate
           ./x2 selftest
           ./x2 check
-          python3 -m pip download --only-binary=:all: -r deploy/asr.txt -d "$RUNNER_TEMP/wheels"
+          python3 -m venv "$RUNNER_TEMP/audio"
+          "$RUNNER_TEMP/audio/bin/python" -m pip install --only-binary=:all: -r deploy/asr.txt
+          "$RUNNER_TEMP/audio/bin/python" -c 'from faster_whisper import WhisperModel'
       - name: ROS 2 Humble with isolated CI message types
         run: |
           docker pull ros:humble-ros-base

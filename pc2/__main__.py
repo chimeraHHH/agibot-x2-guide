@@ -36,9 +36,15 @@ def check(condition, message):
 
 
 def inputs(lines):
-    for text in sys.stdin:
-        lines.put(text.strip())
-    lines.put("/quit")
+    # A private handle keeps a blocking console read off the interpreter's stdin lock.
+    try:
+        with os.fdopen(
+            os.dup(sys.stdin.fileno()), "r", encoding="utf-8", errors="replace"
+        ) as source:
+            for text in source:
+                lines.put(text.strip())
+    finally:
+        lines.put("/quit")
 
 
 def say_result(bus, cfg, text):
@@ -102,10 +108,14 @@ def run_loop(node, rclpy, bus, desk):
     future = None
     listening_epoch = 0
     asr_epoch = -1
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
         while rclpy.ok():
             rclpy.spin_once(node, timeout_sec=0.025)
             g = bus.guard
+            if g and desk.target and not g.ok():
+                desk.target = None
+                desk.approved_until = 0
             for kind, value in bus.poll():
                 if kind == "tts":
                     print("播报服务已受理" if value else "播报未确认，检查设备", flush=True)
@@ -131,6 +141,8 @@ def run_loop(node, rclpy, bus, desk):
                     bus.utterance = None
                     bus.audio.reset()
                 if line and line.startswith("/"):
+                    if line.startswith("/go") and future:
+                        raise ValueError("请等上一段语音转写结束，再重新确认带路")
                     if not operate(line, desk, bus):
                         return
                     continue
@@ -170,6 +182,10 @@ def run_loop(node, rclpy, bus, desk):
             except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 print("未执行", str(exc), file=sys.stderr, flush=True)
 
+    finally:
+        # A pending ASR worker must not postpone the shutdown stop request.
+        pool.shutdown(wait=False, cancel_futures=True)
+
 
 def entry(args):
     print(
@@ -198,6 +214,9 @@ def entry(args):
         check(available, "要求使用的 Qwen3 模型未就绪")
     if args.mic:
         check(audio.PYTHON.is_file(), "请先执行 ./x2 setup-asr")
+        if args.command in {"doctor", "run"}:
+            # Exercise model loading without consuming a microphone frame.
+            check(audio.ready(), "本地语音依赖或权重不可用，请执行 ./x2 setup-asr")
     import rclpy
     from rclpy.signals import SignalHandlerOptions
 

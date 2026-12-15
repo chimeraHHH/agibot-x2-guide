@@ -75,6 +75,8 @@ class Job:
     status: str = "starting"
     changed: float = 0
     reason: str = ""
+    warned: bool = False
+    sent_stop: float = 0.0
 
 
 class Guard:
@@ -187,6 +189,7 @@ class Guard:
         j.status = "stopping"
         j.reason = reason
         j.changed = self.clock()
+        j.sent_stop = j.changed
         self.send(2, j)
 
     def feedback(self, uid, map_id, state):
@@ -230,7 +233,12 @@ class Guard:
             if self.master == 0 and self.seen.get("map", 0) > j.changed and self.at_rest(j.changed):
                 self.job = None
                 return ("halted", j.reason)
-            if self.clock() - j.changed > 3 and not self.latched:
+            # STOP is idempotent by task ID. Never re-issue START on a timeout.
+            if self.clock() - j.sent_stop >= 0.5 and self.clock() - j.changed <= 3:
+                self.send(2, j)
+                j.sent_stop = self.clock()
+            if self.clock() - j.changed > 3 and not j.warned:
                 self.latched = True
+                j.warned = True
                 return ("uncertain", "停稳未确认，请现场接管")
         return None

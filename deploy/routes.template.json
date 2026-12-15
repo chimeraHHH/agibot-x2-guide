@@ -1,0 +1,12 @@
+{
+  "site": "待填写",
+  "surveyed": false,
+  "reviewer": "待填写",
+  "valid_until": "2000-01-01",
+  "map_id": null,
+  "poses": {
+    "S0": {"x_m":null,"y_m":null,"yaw_rad":null},
+    "S1": {"x_m":null,"y_m":null,"yaw_rad":null}
+  },
+  "legs": []
+}

@@ -1,0 +1,32 @@
+{
+  "title": "待填写",
+  "approved": false,
+  "reviewer": "待填写",
+  "layout": {
+    "valid_until": "2000-01-01",
+    "points": {
+      "S0": {"name":"接待点","hint":"待填写"},
+      "S1": {"name":"服饰区","hint":"待填写"},
+      "S2": {"name":"鞋包区","hint":"待填写"}
+    }
+  },
+  "catalog": {
+    "version":"待填写",
+    "stock_source":"待填写",
+    "stock_as_of":"2000-01-01T00:00:00+08:00",
+    "valid_until":"2000-01-01",
+    "items":[
+      {"sku":"待填写","name":"待填写","category":"外套","color":"待填写",
+       "fit":"待填写","feature":"待填写","tags":[],"price":0,"sizes":[],
+       "stock":"unknown","valid_until":"2000-01-01","point":"S1"}
+    ]
+  },
+  "faq": {
+    "version":"待填写",
+    "valid_until":"2000-01-01",
+    "items":[
+      {"id":"hours","keys":["营业时间","几点开门","几点关门"],"answer":"待填写"},
+      {"id":"wc","keys":["洗手间","卫生间"],"answer":"待填写","route":"待填写"}
+    ]
+  }
+}

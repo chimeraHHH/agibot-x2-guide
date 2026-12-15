@@ -106,9 +106,28 @@ def main():
     wait(lambda: ("arrived", "S1") in events)
     assert len(commands) == 1
     print("ROS request/response and pose verification OK", flush=True)
-    proc = subprocess.Popen(["./x2", "doctor"], env=os.environ.copy())
+    proc = subprocess.Popen(
+        ["./x2", "doctor"], cwd=os.environ["X2_TEST_BUNDLE"], env=os.environ.copy()
+    )
     wait(lambda: proc.poll() is not None, 12)
     assert proc.returncode == 0
+    with subprocess.Popen(
+        ["./x2", "start", "--rehearsal"],
+        stdin=subprocess.PIPE,
+        text=True,
+        cwd=os.environ["X2_TEST_BUNDLE"],
+        env=os.environ.copy(),
+    ) as app_proc:
+        app_proc.stdin.write("你好\n")
+        app_proc.stdin.flush()
+        wait(lambda: len(clips) == 2 or app_proc.poll() is not None, 15)
+        assert len(clips) == 2 and clips[-1].text.startswith("演练。")
+        app_proc.stdin.write("/quit\n")
+        app_proc.stdin.flush()
+        wait(lambda: app_proc.poll() is not None, 10)
+        assert app_proc.returncode == 0
+    assert len(commands) == 1
+    print("CLI rehearsal to ROS TTS OK", flush=True)
     executor.shutdown()
     app.destroy_node()
     peer.destroy_node()

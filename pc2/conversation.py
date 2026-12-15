@@ -145,6 +145,13 @@ class Desk:
         if d.has(text, REJECT):
             self.state["unknown"] = True
             return say("unknown", "这项信息无法核实，需要我为您登记店员协助吗？")
+        if (
+            text in d.CONFIRM
+            and previous
+            and not all(current(self.cfg[k]) for k in ("layout", "catalog", "faq"))
+        ):
+            self.reset()
+            return say("unknown", "门店资料已过期，请咨询店员。")
         if text in d.CONFIRM:
             if unknown:
                 return self._ticket("服务", text)

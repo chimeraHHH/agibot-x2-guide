@@ -231,6 +231,26 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(self.g.latched)
         self.assertEqual(self.sent[-1][0], 2)
 
+    def test_fault_latch_still_reports_unconfirmed_stop(self):
+        self.samples()
+        self.g.start("S1")
+        self.g.monitor("power", False)
+        self.now += 0.6
+        self.g.tick()
+        self.assertEqual([k for k, _ in self.sent], [1, 2, 2])
+        self.now += 3
+        self.assertEqual(self.g.tick()[0], "uncertain")
+        self.assertTrue(self.g.latched)
+        self.assertIsNotNone(self.g.job)
+        self.assertIsNone(self.g.tick())
+
+    def test_wrong_map_during_trip(self):
+        self.samples()
+        self.g.start("S1")
+        self.g.feedback(self.g.job.uid, 999, 1)
+        self.assertTrue(self.g.latched)
+        self.assertEqual(self.sent[-1][0], 2)
+
     def test_packet(self):
         self.samples()
         self.g.start("S1")

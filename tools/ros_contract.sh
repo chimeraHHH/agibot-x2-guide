@@ -75,4 +75,8 @@ colcon build --executor sequential
 source install/local_setup.bash
 popd
 export X2_SDK_ROOT="$ws"
+archive=$(python3 tools/pack_pc2.py --out "$ws/dist")
+tar -xzf "$archive" -C "$ws/dist"
+export X2_TEST_BUNDLE="$ws/dist/x2-guide-pc2"
+(cd "$X2_TEST_BUNDLE" && ./x2 selftest && ./x2 check)
 python3 -m tools.ros_contract

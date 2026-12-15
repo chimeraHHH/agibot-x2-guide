@@ -45,6 +45,27 @@ class Segments:
             return pcm if len(pcm) >= 6400 else None
 
 
+def ready():
+    try:
+        probe = subprocess.run(
+            [
+                str(PYTHON),
+                "-c",
+                'from faster_whisper import WhisperModel; WhisperModel("base",device="cpu",compute_type="int8",local_files_only=True)',
+            ],
+            cwd=ROOT,
+            env={**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONPATH": ""},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=35,
+            check=False,
+        )
+        return probe.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def recognize(pcm):
     p = subprocess.run(
         [str(PYTHON), "-m", "pc2.audio"],

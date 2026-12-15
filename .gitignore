@@ -27,3 +27,7 @@ artifacts/
 site.json
 site.*.json
 private/
+!deploy/site.template.json
+routes.json
+routes.*.json
+!deploy/routes.template.json

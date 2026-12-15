@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from . import dialogue as d
-from .data import current, require
+from .facts import current, require
 from .language import REJECT
 from .navigation import MotionPort
 from .shop import NOTE, Shop, say

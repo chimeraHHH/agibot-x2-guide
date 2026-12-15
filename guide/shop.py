@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from . import dialogue as d
-from .data import current
+from .facts import current
 
 UNKNOWN = "样例资料中没有可靠答案，需要我帮您联系店员吗？"
 NOTE = "尺码和余量需店员核实。"

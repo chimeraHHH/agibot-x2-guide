@@ -1,0 +1,23 @@
+name: X2 software checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  pc2:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Python and ARM64 wheel checks
+        run: |
+          ./sim test
+          ./sim validate
+          ./x2 selftest
+          ./x2 check
+          python3 -m pip download --only-binary=:all: -r deploy/asr.txt -d "$RUNNER_TEMP/wheels"
+      - name: ROS 2 Humble with isolated CI message types
+        run: |
+          docker pull ros:humble-ros-base
+          docker run --rm --network none --volume "$PWD:/repo:ro" -w /repo ros:humble-ros-base bash tools/ros_contract.sh

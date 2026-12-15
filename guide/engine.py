@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .controller import Controller, initial
-from .data import current, load_demo, require, validate
+from .data import load_demo, validate
+from .facts import current, require
 from .language import resolve
 from .navigation import SimMap
 from .shop import Shop

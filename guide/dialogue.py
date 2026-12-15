@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .data import current
+from .facts import current
 
 CATEGORIES = {
     "外套": "外套",

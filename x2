@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -eo pipefail
+cd "$(dirname "$0")"
+root="$(pwd -P)"
+umask 077
+case "${1:-}" in
+  deploy)
+    shift
+    if [[ "$root" != /home/agi/aimdk/* ]]; then
+      echo '将解压目录放入 PC2 的 /home/agi/aimdk/，再执行 ./x2 deploy' >&2
+      exit 1
+    fi
+    exec podman exec -it --workdir "$root" "${X2_CONTAINER:-aimdk-dev}" ./x2 start "$@"
+    ;;
+  selftest) exec python3 -m unittest discover -s pc2_tests -t . -v ;;
+  check|--help|-h|"") exec python3 -m pc2 "${@:-check}" ;;
+  start|setup-asr|doctor|run|speak) ;;
+  *) echo '用法 ./x2 deploy | start | check | selftest | setup-asr | doctor | speak | run' >&2; exit 2 ;;
+esac
+
+sdk="${X2_SDK_ROOT:-/home/agi/aimdk}"
+if [[ ! -r /opt/ros/humble/setup.bash || ! -r "$sdk/install/local_setup.bash" ]]; then
+  echo "请在已构建 AimDK 的 PC2 开发容器里运行。缺少 Humble 或 $sdk/install/local_setup.bash。" >&2
+  exit 1
+fi
+source /opt/ros/humble/setup.bash
+source "$sdk/install/local_setup.bash"
+cd "$root"
+setup_asr(){
+  env -u PYTHONPATH python3 -m venv .local/x2-asr || {
+    echo '容器中需要 python3-venv 或 python3.10-venv。' >&2; exit 1;
+  }
+  env -u PYTHONPATH .local/x2-asr/bin/python -m pip install --only-binary=:all: -r deploy/asr.txt
+  env -u PYTHONPATH .local/x2-asr/bin/python -c 'from faster_whisper import WhisperModel; WhisperModel("base",device="cpu",compute_type="int8")'
+  touch .local/x2-asr/ready
+}
+if [[ "$1" = setup-asr ]]; then setup_asr; exit; fi
+if [[ "$1" = start ]]; then
+  shift
+  for opt in "$@"; do
+    if [[ "$opt" = --mic && ! -e .local/x2-asr/ready ]]; then setup_asr; fi
+  done
+  python3 -m pc2 doctor "$@"
+  exec python3 -m pc2 run "$@"
+fi
+exec python3 -m pc2 "$@"

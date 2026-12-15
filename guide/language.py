@@ -8,7 +8,7 @@ import re
 import time
 
 from . import dialogue as d
-from .data import require
+from .facts import require
 
 MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 PORT = 11439

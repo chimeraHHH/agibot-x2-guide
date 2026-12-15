@@ -1,0 +1,106 @@
+{
+  "title": "面试选装与带路",
+  "steps": [
+    {
+      "event": {
+        "cmd": "presence",
+        "dwell_ms": 2500
+      },
+      "expect": "greet"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "面试穿的深色外套，有没有一千以内的？"
+      },
+      "expect": "clarify"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "M 码"
+      },
+      "expect": "offer"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "带我看看第二件"
+      },
+      "expect": "proposal"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "确认"
+      },
+      "expect": "start"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 3
+      },
+      "expect": "tick"
+    },
+    {
+      "event": {
+        "cmd": "fault",
+        "name": "obstacle",
+        "active": true
+      },
+      "expect": "lock"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 2
+      },
+      "expect": "tick"
+    },
+    {
+      "event": {
+        "cmd": "fault",
+        "name": "obstacle",
+        "active": false
+      },
+      "expect": "clear"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "继续"
+      },
+      "expect": "resume"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 5
+      },
+      "expect": "arrived"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "再配个包，总价也不能超"
+      },
+      "expect": "bundle"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "我想试穿外套"
+      },
+      "expect": "ticket"
+    },
+    {
+      "event": {
+        "cmd": "receipt",
+        "id": 1,
+        "status": "accepted"
+      },
+      "expect": "receipt"
+    }
+  ]
+}

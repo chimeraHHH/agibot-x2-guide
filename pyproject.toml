@@ -1,0 +1,9 @@
+[project]
+name = "anna-x2-guide"
+version = "0.2.0"
+description = "Offline shopping assistance and simulated route testing"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.ruff]
+line-length = 100

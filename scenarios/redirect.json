@@ -1,0 +1,68 @@
+{
+  "title": "改口与导航限制",
+  "steps": [
+    {
+      "event": {
+        "cmd": "say",
+        "text": "带我去服饰区"
+      },
+      "expect": "proposal"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "确认"
+      },
+      "expect": "start"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 2
+      },
+      "expect": "tick"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "我改主意了，带我去鞋包区"
+      },
+      "expect": "directions"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "带我回门口"
+      },
+      "expect": "proposal"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "好"
+      },
+      "expect": "start"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 3
+      },
+      "expect": "arrived"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "附近有卫生间吗"
+      },
+      "expect": "faq"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "停车费是多少"
+      },
+      "expect": "unknown"
+    }
+  ]
+}

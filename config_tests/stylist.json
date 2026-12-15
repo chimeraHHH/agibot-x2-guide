@@ -1,0 +1,125 @@
+{
+  "title": "大模型口语选品",
+  "steps": [
+    {
+      "event": {
+        "cmd": "presence",
+        "dwell_ms": 2500
+      },
+      "expect": "greet"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "去见招聘经理，暗色外套八百以内"
+      },
+      "expect": "clarify",
+      "check": {
+        "phase": "chat"
+      }
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "M码"
+      },
+      "expect": "offer",
+      "check": {
+        "skus": [
+          "C01",
+          "C02"
+        ]
+      }
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "这俩差多少银子？"
+      },
+      "expect": "compare",
+      "check": {
+        "difference": 60
+      }
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "挑实惠的那件"
+      },
+      "expect": "product",
+      "check": {
+        "skus": [
+          "C01"
+        ]
+      }
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "带我看这件"
+      },
+      "expect": "proposal",
+      "check": {
+        "target": "S1",
+        "phase": "confirm"
+      }
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "确认"
+      },
+      "expect": "start",
+      "check": {
+        "target": "S1",
+        "phase": "moving"
+      }
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 8
+      },
+      "expect": "arrived",
+      "check": {
+        "target": "S1",
+        "phase": "arrived"
+      }
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "顺便挑只手袋凑一身，合起来别超过一千元"
+      },
+      "expect": "bundle",
+      "check": {
+        "skus": [
+          "C01",
+          "B01"
+        ],
+        "total": 918
+      }
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "我想试穿外套"
+      },
+      "expect": "ticket",
+      "check": {
+        "status": "pending"
+      }
+    },
+    {
+      "event": {
+        "cmd": "receipt",
+        "id": 1,
+        "status": "accepted"
+      },
+      "expect": "receipt",
+      "check": {
+        "status": "accepted"
+      }
+    }
+  ]
+}

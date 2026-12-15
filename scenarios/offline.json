@@ -1,0 +1,66 @@
+{
+  "title": "断网与工单重发",
+  "steps": [
+    {
+      "event": {
+        "cmd": "presence",
+        "dwell_ms": 2500
+      },
+      "expect": "greet"
+    },
+    {
+      "event": {
+        "cmd": "fault",
+        "name": "offline",
+        "active": true
+      },
+      "expect": "lock"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "需要人工服务"
+      },
+      "expect": "ticket"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 60
+      },
+      "expect": "tick"
+    },
+    {
+      "event": {
+        "cmd": "fault",
+        "name": "offline",
+        "active": false
+      },
+      "expect": "clear"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 46
+      },
+      "expect": "timeout"
+    },
+    {
+      "event": {
+        "cmd": "receipt",
+        "id": 1,
+        "status": "retry"
+      },
+      "expect": "receipt"
+    },
+    {
+      "event": {
+        "cmd": "receipt",
+        "id": 1,
+        "status": "accepted",
+        "attempt": 2
+      },
+      "expect": "receipt"
+    }
+  ]
+}

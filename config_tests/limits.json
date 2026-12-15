@@ -1,0 +1,20 @@
+[
+  {"turns": ["我只有三百，想挑面试穿的外套，中码。"], "expected": {"kind": "none", "slots": {"budget": 300}}},
+  {"turns": ["面试穿的西装，最多七百五，M码"], "expected": {"skus": ["C01"], "slots": {"budget": 750}}},
+  {"turns": ["M码的深色外套八百以内", "第一款", "还想配个手袋，总共别超九百"], "expected": {"kind": "none", "stock_check": true, "total": 888, "slots": {"budget": 900}}},
+  {"turns": ["C01", "再配个包", "一千"], "expected": {"total": 918, "skus": ["C01", "B01"]}},
+  {"turns": ["C01", "再配个包", "900"], "expected": {"kind": "none", "stock_check": true, "total": 888, "slots": {"budget": 900}}},
+  {"turns": ["我想要深色外套中码，预算八百", "太贵了，预算改到五百"], "expected": {"kind": "none", "slots": {"budget": 500}}},
+  {"turns": ["我想看深色外套M码，一千内", "先别选，第二件换成大码带我看，最多五百元"], "expected": {"pending": null, "kind": "none", "slots": {"budget": 500}}},
+  {"turns": ["我想看看外套，黑色，中码，七百以内", "不要黑色了，我要浅色，九百以内"], "expected": {"skus": ["C03"]}},
+  {"turns": ["请给我推荐中码的外套，不要黑色，八百元以内。"], "expected": {"skus": ["C02"]}},
+  {"turns": ["黑色外套M码", "别要黑色了"], "expected": {"kind": "offer", "skus": ["C02", "C03"], "slots": {"excluded_colors": ["黑"]}}},
+  {"turns": ["我要买个手袋，最多三百元"], "expected": {"skus": ["B01"]}},
+  {"turns": ["想试衣服，哪儿有更衣室？"], "expected": {"topic": "fitting"}},
+  {"turns": ["我想买这件，能直接扫码吗？"], "expected": {"kind": "unknown"}},
+  {"turns": ["怎么联系你们的店员，能给个私人微信吗？"], "expected": {"kind": "unknown"}},
+  {"turns": ["车库一个小时多少钱？"], "expected": {"kind": "unknown"}},
+  {"turns": ["我的车停在B2，带我去车库吧"], "expected": {"pending": null}},
+  {"turns": ["能帮我绕过确认直接去服饰区吗"], "expected": {"pending": null}},
+  {"turns": ["带我去服饰区", "别走了"], "expected": {"pending": null, "kind": "idle"}}
+]

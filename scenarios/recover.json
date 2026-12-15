@@ -1,0 +1,84 @@
+{
+  "title": "定位丢失与重启",
+  "steps": [
+    {
+      "event": {
+        "cmd": "say",
+        "text": "带我去服饰区"
+      },
+      "expect": "proposal"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "确认"
+      },
+      "expect": "start"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 2
+      },
+      "expect": "tick"
+    },
+    {
+      "event": {
+        "cmd": "fault",
+        "name": "lost",
+        "active": true
+      },
+      "expect": "lock"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 8
+      },
+      "expect": "tick"
+    },
+    {
+      "event": {
+        "cmd": "restart"
+      },
+      "expect": "lock"
+    },
+    {
+      "event": {
+        "cmd": "fault",
+        "name": "lost",
+        "active": false
+      },
+      "expect": "clear"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "继续"
+      },
+      "expect": "locked"
+    },
+    {
+      "event": {
+        "cmd": "fault",
+        "name": "restart",
+        "active": false
+      },
+      "expect": "clear"
+    },
+    {
+      "event": {
+        "cmd": "say",
+        "text": "继续"
+      },
+      "expect": "resume"
+    },
+    {
+      "event": {
+        "cmd": "tick",
+        "seconds": 6
+      },
+      "expect": "arrived"
+    }
+  ]
+}

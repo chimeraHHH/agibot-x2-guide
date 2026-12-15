@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X2 导购实验台 · ANNA ABIGAL</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="shell bar">
+        <div class="brand"><img src="/icon.svg" width="34" height="34" alt="" />X2 导购实验台</div>
+        <nav aria-label="工作区">
+          <button data-tab="home" class="active"><i data-icon="map"></i>模拟工作台</button>
+          <button data-tab="inbox"><i data-icon="inbox"></i>店员工单<b id="badge" hidden></b></button>
+          <button data-tab="database"><i data-icon="box"></i>样例资料</button>
+          <button data-tab="logs"><i data-icon="activity"></i>运行记录</button>
+        </nav>
+        <div class="status">
+          <button class="quiet" id="language" title="切换本机大模型和规则模式">模型检查中</button
+          ><span class="led"></span><span id="conn">本机模拟</span><span id="clock">00:00:00</span>
+        </div>
+      </div>
+    </header>
+    <main class="shell">
+      <section id="home">
+        <div class="heading">
+          <div>
+            <div class="eyebrow">武汉赛区　/　武昌万象城 1F</div>
+            <h1>ANNA ABIGAL <span>门店模拟</span></h1>
+          </div>
+          <div class="actions">
+            <button data-action="reset" title="重置位置和当前会话，保留历史工单与记录">
+              <i data-icon="reset"></i>重置
+            </button>
+            <select id="scenario" aria-label="演示脚本">
+              <option value="shopping">面试选装与带路</option>
+            </select>
+            <button class="primary" id="play"><i data-icon="play"></i>运行演示</button>
+          </div>
+        </div>
+        <div class="grid">
+          <section class="card map">
+            <div class="title">
+              <h2><i data-icon="map"></i>门店仿真</h2>
+              <div class="camera-tools">
+                <button id="plan" title="切换二维通行图">平面图</button>
+                <select id="camera" aria-label="切换场景视角">
+                  <option value="overview">三维全景</option>
+                  <option value="entrance">门头橱窗</option>
+                  <option value="aisle">店内主视角</option>
+                  <option value="lounge">试衣休息区</option>
+                  <option value="accessories">鞋包展示区</option>
+                  <option value="follow">跟随机器人</option>
+                </select>
+                <button id="resetcamera" class="icon" aria-label="复位视角" title="复位视角">
+                  <i data-icon="reset"></i>
+                </button>
+              </div>
+            </div>
+            <div id="floor">
+              <canvas id="scene" aria-label="根据四张参考照片搭建的三维仿真门店"></canvas>
+              <div id="diagram" hidden></div>
+              <div class="scene-annotation" id="annotation">照片重建 · 尺寸估算</div>
+              <div class="scene-annotation" id="gestures">拖动旋转 · 滚轮缩放</div>
+            </div>
+            <div class="transport">
+              <div id="position"></div>
+              <div class="actions" id="transport"></div>
+            </div>
+          </section>
+          <section class="card dialogue">
+            <div class="title">
+              <h2><i data-icon="chat"></i>顾客对话</h2>
+              <span id="session"></span>
+              <button data-action="queue" class="quiet" id="queue" title="让另一位模拟顾客排队" hidden>
+                排队 +1
+              </button>
+              <button id="voice" class="icon" title="切换本机语音朗读" aria-label="切换本机语音朗读">
+                <i data-icon="mute"></i>
+              </button>
+              <button data-action="end" class="quiet">结束会话</button>
+            </div>
+            <div id="messages" aria-live="polite"></div>
+            <div id="thinking" hidden role="status">本机正在理解顾客需求…</div>
+            <div id="prompt"></div>
+            <form id="messageForm">
+              <input type="file" id="audioFile" hidden accept=".wav,.aiff,.aif,.aifc" />
+              <button
+                id="importAudio"
+                type="button"
+                class="quiet icon"
+                hidden
+                aria-label="导入本地语音"
+                title="本机转写 · 导入 30 秒内的 WAV 或 AIFF，核对后再发送"
+              >
+                <i data-icon="wave"></i>
+              </button>
+              <input
+                id="text"
+                maxlength="320"
+                autocomplete="off"
+                aria-label="模拟顾客输入"
+                placeholder="输入顾客说的话，回车发送"
+              />
+              <button class="primary icon" aria-label="发送"><i data-icon="send"></i></button>
+            </form>
+          </section>
+        </div>
+        <section class="card tools">
+          <div class="title">
+            <h2><i data-icon="sliders"></i>场景控制</h2>
+            <span class="note">点击注入或解除，解除后需手动继续</span>
+            <div class="actions">
+              <button data-action="tick" data-seconds="1">+1 秒</button>
+              <button data-action="tick" data-seconds="45">+45 秒</button>
+              <button id="clockmode" title="切换自动推进和手动单步">
+                <i data-icon="timer"></i>自动推进
+              </button>
+            </div>
+          </div>
+          <div id="faults"></div>
+        </section>
+        <div class="below">
+          <span>本地测试数据　/　不连接真机、门店或支付系统</span
+          ><a href="/api/export" download><i data-icon="export"></i>导出运行记录</a>
+        </div>
+      </section>
+      <section id="inbox" hidden>
+        <div class="heading">
+          <div>
+            <div class="eyebrow">ANNA ABIGAL　/　本地工单</div>
+            <h1>店员工作台</h1>
+          </div>
+          <button data-tab="home"><i data-icon="map"></i>返回模拟</button>
+        </div>
+        <div class="card sheet">
+          <div class="title">
+            <h2>问题受理</h2>
+            <span class="note">回执只在本地生效，送达 45 个模拟秒后超时</span>
+          </div>
+          <div id="tickets"></div>
+        </div>
+      </section>
+      <section id="database" hidden>
+        <div class="heading">
+          <div>
+            <div class="eyebrow">样例快照　/　仅用于离线测试</div>
+            <h1>商品与场景资料</h1>
+          </div>
+          <div class="actions">
+            <select id="versions" aria-label="历史版本"></select
+            ><button id="back">恢复此版本</button
+            ><button id="edit"><i data-icon="edit"></i>编辑资料</button>
+          </div>
+        </div>
+        <div class="card sheet">
+          <div class="title">
+            <h2>商品目录</h2>
+            <span class="note" id="version"></span>
+          </div>
+          <div id="goods"></div>
+        </div>
+        <div class="card sheet">
+          <div class="title">
+            <h2>商场问答</h2>
+            <span class="note">全部为虚构内容</span>
+          </div>
+          <div id="faq"></div>
+        </div>
+      </section>
+      <section id="logs" hidden>
+        <div class="heading">
+          <div>
+            <div class="eyebrow">运行统计　/　全历史模拟数据</div>
+            <h1>运行记录</h1>
+          </div>
+          <a class="button primary" href="/api/export" download><i data-icon="export"></i>导出 JSON</a>
+        </div>
+        <div id="stats"></div>
+        <div id="trends" class="card"></div>
+        <div class="card sheet">
+          <div class="title">
+            <h2>事件流水</h2>
+            <span class="note">最近 50 条非空交互，完整记录请导出</span>
+          </div>
+          <div id="events"></div>
+        </div>
+      </section>
+    </main>
+    <dialog id="editor">
+      <div class="title">
+        <h2>更新本地样例</h2>
+        <button id="dismiss" class="icon" aria-label="关闭"><i data-icon="x"></i></button>
+      </div>
+      <div class="editcontent">
+        <p>修改下方 JSON 后校验保存。切换地图需先结束会话，修改后仍为模拟数据。</p>
+        <textarea id="raw" spellcheck="false" aria-label="配置 JSON"></textarea>
+        <div class="actions">
+          <button id="factory">读取文件样例</button><button id="save" class="primary">校验并保存</button>
+        </div>
+      </div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <noscript>此模拟台需要启用 JavaScript。</noscript>
+  </body>
+</html>

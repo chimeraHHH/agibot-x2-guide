@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ ! -x .venv/bin/python ]; then
+  for py in python3.12 /opt/homebrew/bin/python3.12 python3.11 python3.10 python3; do
+    if "$py" -c 'import sys;sys.exit(sys.version_info < (3,10))' 2>/dev/null; then
+      "$py" -m venv --without-pip .venv
+      break
+    fi
+  done
+fi
+if [ ! -x .venv/bin/python ]; then
+  echo "需要 Python 3.10 或更新版本。" >&2
+  exit 1
+fi
+if [ "${1:-}" = "speech-test" ]; then
+  shift
+  if [ ! -x .local/speech/bin/python ]; then
+    echo "语音联测环境尚未配置，请看 README.md" >&2
+    exit 1
+  fi
+  export HF_HUB_OFFLINE=1
+  exec .local/speech/bin/python -m guide.speech "$@"
+fi
+if [ "${1:-}" = "test" ]; then
+  shift
+  exec .venv/bin/python -m unittest discover -s tests -t . -v "$@"
+fi
+exec .venv/bin/python -m guide "$@"

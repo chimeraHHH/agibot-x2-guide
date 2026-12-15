@@ -1,0 +1,265 @@
+{
+  "simulation": true,
+  "source": "本地虚构样例，非商户资料",
+  "reviewer": "模拟数据维护员",
+  "valid_until": "2099-12-31",
+  "version": "goods-01",
+  "stock_source": "样例快照，不代表实时库存",
+  "stock_as_of": "2026-12-15T12:00:00+08:00",
+  "items": [
+    {
+      "sku": "C01",
+      "name": "墨黑直身西装",
+      "category": "外套",
+      "color": "黑色",
+      "fit": "直筒",
+      "tags": [
+        "面试",
+        "通勤"
+      ],
+      "feature": "肩线利落，内搭衬衫更正式",
+      "price": 699,
+      "sizes": [
+        "S",
+        "M",
+        "L"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "C02",
+      "name": "藏青轻呢短外套",
+      "category": "外套",
+      "color": "藏青",
+      "fit": "宽松",
+      "tags": [
+        "面试",
+        "通勤"
+      ],
+      "feature": "短款轻呢，适合叠穿薄针织",
+      "price": 759,
+      "sizes": [
+        "S",
+        "M",
+        "L",
+        "XL"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "C03",
+      "name": "雾灰长风衣",
+      "category": "外套",
+      "color": "浅灰",
+      "fit": "宽松",
+      "tags": [
+        "通勤",
+        "旅行"
+      ],
+      "feature": "轻薄长款，叠搭空间宽裕",
+      "price": 889,
+      "sizes": [
+        "M",
+        "L"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "C04",
+      "name": "炭黑羊毛大衣",
+      "category": "外套",
+      "color": "黑色",
+      "fit": "修身",
+      "tags": [
+        "通勤",
+        "面试"
+      ],
+      "feature": "长款收腰设计",
+      "price": 1280,
+      "sizes": [
+        "M",
+        "L"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "C05",
+      "name": "夜蓝短西装",
+      "category": "外套",
+      "color": "藏青",
+      "fit": "修身",
+      "tags": [
+        "面试"
+      ],
+      "feature": "短款收腰，适合搭配高腰裙",
+      "price": 569,
+      "sizes": [
+        "S",
+        "M"
+      ],
+      "stock": "sold_out",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "B01",
+      "name": "黑色小方包",
+      "category": "包",
+      "color": "黑色",
+      "fit": "小号",
+      "tags": [
+        "面试",
+        "通勤"
+      ],
+      "feature": "硬挺包形，适合携带随身小物",
+      "price": 219,
+      "sizes": [],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S2"
+    },
+    {
+      "sku": "B02",
+      "name": "米白托特包",
+      "category": "包",
+      "color": "白色",
+      "fit": "大号",
+      "tags": [
+        "通勤",
+        "旅行"
+      ],
+      "feature": "可容纳文件夹，适合办公",
+      "price": 339,
+      "sizes": [],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S2"
+    },
+    {
+      "sku": "B03",
+      "name": "深棕手提包",
+      "category": "包",
+      "color": "棕色",
+      "fit": "中号",
+      "tags": [
+        "通勤"
+      ],
+      "feature": "可拆卸肩带，支持手提肩背",
+      "price": 189,
+      "sizes": [],
+      "stock": "unknown",
+      "valid_until": "2099-12-31",
+      "point": "S2"
+    },
+    {
+      "sku": "F01",
+      "name": "奶白衬衫",
+      "category": "衬衫",
+      "color": "白色",
+      "fit": "直筒",
+      "tags": [
+        "面试",
+        "通勤"
+      ],
+      "feature": "简洁小翻领，可搭西装",
+      "price": 169,
+      "sizes": [
+        "S",
+        "M",
+        "L"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "F02",
+      "name": "海军蓝半裙",
+      "category": "半裙",
+      "color": "藏青",
+      "fit": "直筒",
+      "tags": [
+        "通勤",
+        "面试"
+      ],
+      "feature": "后开衩设计，便于走动",
+      "price": 329,
+      "sizes": [
+        "S",
+        "M"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "F03",
+      "name": "米色针织衫",
+      "category": "针织衫",
+      "color": "米色",
+      "fit": "宽松",
+      "tags": [
+        "通勤",
+        "旅行"
+      ],
+      "feature": "圆领，适合换季叠穿",
+      "price": 249,
+      "sizes": [
+        "S",
+        "M",
+        "L"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S1"
+    },
+    {
+      "sku": "B04",
+      "name": "黑色单鞋",
+      "category": "鞋",
+      "color": "黑色",
+      "fit": "平底",
+      "tags": [
+        "面试",
+        "通勤"
+      ],
+      "feature": "低跟设计，适合日常通勤",
+      "price": 369,
+      "sizes": [
+        "36",
+        "37",
+        "38",
+        "39"
+      ],
+      "stock": "sample",
+      "valid_until": "2099-12-31",
+      "point": "S2"
+    },
+    {
+      "sku": "C06",
+      "name": "样例旧款夹克",
+      "category": "外套",
+      "color": "黑色",
+      "fit": "宽松",
+      "tags": [
+        "旅行"
+      ],
+      "feature": "已过期的测试记录",
+      "price": 199,
+      "sizes": [
+        "M"
+      ],
+      "stock": "sample",
+      "valid_until": "2020-01-01",
+      "point": "S1"
+    }
+  ]
+}

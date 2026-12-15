@@ -1,0 +1,238 @@
+{
+  "simulation": true,
+  "source": "飞书场地指南四张实景图的相对位置重建，非测绘数据",
+  "reviewer": "模拟数据维护员",
+  "valid_until": "2099-12-31",
+  "map_id": "demo-anna-photo-v2",
+  "width": 680,
+  "height": 458,
+  "speed": 35,
+  "points": {
+    "S0": {
+      "name": "门内迎宾点",
+      "xy": [
+        178,
+        374
+      ],
+      "hint": "靠近入口的服务点"
+    },
+    "S1": {
+      "name": "服饰区",
+      "xy": [
+        178,
+        110
+      ],
+      "hint": "从入口沿黑砖展示屏左侧通道往里，左手是服饰陈列"
+    },
+    "S2": {
+      "name": "鞋包区",
+      "xy": [
+        333,
+        110
+      ],
+      "hint": "从服饰观察点向右看，后墙品牌字下有鞋包陈列台"
+    }
+  },
+  "edges": [
+    {
+      "a": "S0",
+      "b": "S1",
+      "enabled": true
+    },
+    {
+      "a": "S1",
+      "b": "S2",
+      "enabled": false
+    }
+  ],
+  "forbidden": [
+    {
+      "kind": "screen",
+      "label": "品牌展示屏",
+      "rect": [
+        238,
+        209,
+        182,
+        58
+      ],
+      "photo": 2
+    },
+    {
+      "kind": "fitting",
+      "label": "试衣间",
+      "rect": [
+        460,
+        22,
+        137,
+        68
+      ],
+      "photo": 3
+    },
+    {
+      "kind": "showcase",
+      "label": "玻璃展柜",
+      "rect": [
+        485,
+        122,
+        76,
+        48
+      ],
+      "photo": 3
+    },
+    {
+      "kind": "window",
+      "label": "玻璃橱窗",
+      "rect": [
+        274,
+        376,
+        385,
+        60
+      ],
+      "photo": 1
+    },
+    {
+      "kind": "rail",
+      "label": "左侧衣架",
+      "rect": [
+        24,
+        75,
+        59,
+        268
+      ],
+      "photo": 2
+    },
+    {
+      "kind": "rail",
+      "label": "右侧衣架",
+      "rect": [
+        602,
+        185,
+        54,
+        185
+      ],
+      "photo": 2
+    },
+    {
+      "kind": "shoes",
+      "label": "鞋包台",
+      "rect": [
+        246,
+        23,
+        150,
+        42
+      ],
+      "photo": 4
+    },
+    {
+      "kind": "rail",
+      "label": "后墙服饰",
+      "rect": [
+        88,
+        22,
+        136,
+        42
+      ],
+      "photo": 4
+    },
+    {
+      "kind": "mirror",
+      "label": "镜柱",
+      "rect": [
+        399,
+        80,
+        37,
+        88
+      ],
+      "photo": 3
+    },
+    {
+      "kind": "sofa",
+      "label": "沙发茶几",
+      "rect": [
+        470,
+        199,
+        107,
+        91
+      ],
+      "photo": 3
+    },
+    {
+      "kind": "plant",
+      "label": "绿植",
+      "rect": [
+        566,
+        134,
+        32,
+        38
+      ],
+      "photo": 3
+    },
+    {
+      "kind": "display",
+      "label": "展示模特",
+      "rect": [
+        529,
+        327,
+        56,
+        45
+      ],
+      "photo": 2
+    },
+    {
+      "kind": "wall",
+      "label": "入口侧墙",
+      "rect": [
+        20,
+        396,
+        73,
+        42
+      ],
+      "photo": 1
+    }
+  ],
+  "nearby": [
+    {
+      "via": "S1",
+      "categories": [
+        "外套",
+        "衬衫",
+        "针织衫",
+        "半裙"
+      ],
+      "description": "样例通勤装在左侧挂衣架旁。"
+    },
+    {
+      "via": "S1",
+      "categories": [
+        "鞋",
+        "包"
+      ],
+      "description": "请留意后墙品牌字下方的配饰陈列台。"
+    },
+    {
+      "via": "S2",
+      "categories": [
+        "鞋",
+        "包"
+      ],
+      "description": "台面陈列着鞋履和手袋。"
+    }
+  ],
+  "clearance": 17,
+  "bounds": [
+    20,
+    20,
+    640,
+    418
+  ],
+  "entrance": [
+    95,
+    271
+  ],
+  "references": [
+    "入口与右侧橱窗",
+    "中央展示屏和两侧衣架",
+    "试衣间与休息区",
+    "鞋包陈列角"
+  ]
+}

@@ -195,6 +195,8 @@ class Mock:
             b.x, b.y, b.yaw = c["pose"]
         if "touch" in c:
             self.touch = time.monotonic() + 0.4
+        if c.get("forget_source"):
+            self.sources.clear()  # 运控重启过，之前的注册都没了
         if "drop_service" in c:
             self.drop_service, self.asked = c["drop_service"], {}
         self.late_service = c.get("late_service", self.late_service)

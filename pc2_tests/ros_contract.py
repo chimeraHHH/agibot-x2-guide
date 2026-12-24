@@ -101,7 +101,7 @@ def main():
 
         ev = lambda *k: led.events(k)
         check("收到定位、电量、运控、任务状态", run(8, lambda: robot.state.pose and robot.state.battery and robot.state.mode and robot.state.slam == 3), robot.state.seen.keys())
-        check("注册自有输入源", run(5, lambda: robot.registered))
+        check("注册自有输入源", run(15, lambda: robot.registered))
         check("请自带语音助手让出麦克风", run(12, lambda: robot.state.system == "Develop_Audio_ROS"), ev("system_ask")[-1:])
         send(walk_in=True)
         check("看到走近的顾客并主动迎宾", run(8, lambda: ev("greet")), [round(p.distance, 1) for p in robot.state.people])
@@ -157,6 +157,16 @@ def main():
             run(2, lambda: robot.calls.stats["SetMcPresetMotion"][1] > all_)
             ok, all_, slow = robot.calls.stats["SetMcPresetMotion"]
         check("每 3 次只应答 1 次时靠重试成功", ok - base[0] == 3, f"{ok - base[0]}/{all_ - base[1]} 最长{slow:.1f}秒")
+        send(drop_service=0, forget_source=True)
+        run(0.5)
+        n = len(ev("gesture"))
+        robot.gesture("show")
+        run(4, lambda: len(ev("gesture")) > n)
+        refused = not ev("gesture")[-1]["ok"]
+        back = run(12, lambda: robot.registered)
+        robot.gesture("show")
+        run(4, lambda: len(ev("gesture")) > n + 1)
+        check("运控重启后重新注册输入源，动作恢复", refused and back and ev("gesture")[-1]["ok"], ev("gesture")[-1:])
         send(battery=15, drop_service=0)
         check("低电量报给店员", run(4, lambda: any("电量" in t["detail"] for t in led.tickets())))
         send(battery=80)

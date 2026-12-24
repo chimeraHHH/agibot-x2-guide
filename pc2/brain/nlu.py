@@ -425,6 +425,25 @@ class NLU:
             drop("paid")
         if m.has("order") and m.has("recommend") and not (s.get("category") or m.skus or m.ref or m.ordinal):
             drop("order")  # “我想要一件能天天穿的”还没说要哪件
+        if m.has("order") and m.has("pay") and re.search(r"买单这", text):
+            drop("pay")
+        if m.has("order", "outside") and re.search(r"(?:拿|提|搬)(?:一?下)?(?:行李|东西|箱子|孩子)", text) and not goods:
+            drop("order", "recommend")
+        if m.has("coupon") and m.has("recommend") and re.search(r"(?:能穿|就行|就好|就可以)$", text):
+            drop("coupon")
+        if m.has("fitting") and m.has("size") or m.has("fitting") and re.search(r"试过", text):
+            drop("stock")
+        if m.has("wait") and m.places and m.has("where", "guide"):
+            drop("wait")  # “沙发在哪，我歇会儿”
+        if any("隐私" in t for t in m.topics):
+            drop("hours", "recommend")
+        if any("会员" in t for t in m.topics) and "办" in text or m.places and "停车" in text:
+            drop("price", "coupon")
+        if m.has("who") and text.startswith("你是") and not m.has("recommend", "price"):
+            s.pop("category", None)  # “你是男孩还是女孩”
+        if m.has("other_store") and re.search(r"我们?(?:先)?去别", text):
+            drop("other_store", "recommend")
+            it.append("bye")
         if m.has("wait") and "推荐" in text and not re.search(r"(?:不用|不要|别|不需要).{0,2}推荐", text):
             drop("wait")  # “随便看看，有什么好的推荐”
         if len(s.get("category", ())) >= 2 and "还是" in text and not m.has("size", "material"):
@@ -524,7 +543,7 @@ _ISSUE = {k[6:]: re.compile(v) for k, v in L.RULES.items() if k.startswith("issu
 
 def _issue(text: str) -> tuple | None:
     """商品、设备、服务三类问题，附命中的说法。"""
-    best, text = None, re.sub(r"没有?(?:什么)?问题|有问题(?:都|就|能|可以|找|问)", "", text)
+    best, text = None, re.sub(r"没有?(?:什么)?问题|有问题(?:都|就|能|可以|找|问)|质量(?:要)?(?:好|怎么样|如何|行不行|过关)", "", text)
     for kind, rule in _ISSUE.items():
         hit = rule.search(text)
         if hit and (best is None or len(hit[0]) > len(best[1])):

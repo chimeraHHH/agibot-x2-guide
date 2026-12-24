@@ -85,7 +85,7 @@ _ALOUD = {"旁人", "闲聊", "outside"}
 _COSTLY = {"emergency", "hazard", "staff", "issue", "lost"}  # 会惊动店员，要更有把握
 _WEAR = re.compile(r"买|衣|穿|款|码|颜色|色|搭|试|鞋|包|裙|裤|送|礼|推荐")
 # 明说了要看、要买，又说了是什么：这是最普通的购物话，语义不许插手（实测它会把“推荐两双鞋”当成投诉）
-_SEEK = re.compile(r"推荐|(?:想|要|打算|准备|考虑)(?:要|买|看|找|挑|选|入)|需要|帮我(?:挑|选|找|拿|看)|给我(?:挑|选|找|拿|看)|^(?:来|找|挑|选|看)|看看|看一下|有没有|有什么|有哪些|的(?:都)?有(?:没有|吗|几款)")
+_SEEK = re.compile(r"[搞整弄]一?[件条双个套]|推荐|(?:想|要|打算|准备|考虑)(?:要|买|看|找|挑|选|入)|需要|帮我(?:挑|选|找|拿|看)|给我(?:挑|选|找|拿|看)|^(?:来|找|挑|选|看)|看看|看一下|有没有|有什么|有哪些|的(?:都)?有(?:没有|吗|几款)")
 _ASKS = re.compile(r"(?:这层|楼上|楼下|商场|附近|旁边|周围).{0,3}有|在哪|哪里有|哪有|怎么走|往哪|去哪|几楼")
 # 说法接近、处理起来也一样的意思算一家，比“领先多少”时不和自家人比
 _KIN = {"问答:付款": "pay", "issue:服务": "staff", "hazard": "emergency", "help": "who", "地点:设施:餐饮": "merchant", "地点:设施:饮品": "merchant", "weather": "闲聊", "joke": "闲聊", "photo": "闲聊", "who": "闲聊"}
@@ -139,7 +139,7 @@ class Bank:
         goods = "category" in m.slots
         loose = _LOOSE | (set() if goods or m.skus or m.ref or busy else {"price", "stock"})  # 没说是什么东西，光有“多少钱”不算数
         firm = m.skus or m.ordinal or m.ref or m.places or m.topics or m.yes or m.no or m.dontcare or m.soft or m.english or set(m.intents) - loose or set(m.slots) - _SOFT - {"category"}
-        if firm or len(m.text) < 3:
+        if firm or len(m.text) < 3 or m.has("praise") and m.text.startswith("你"):
             return
         h = m.hit = self.match(m.text)
         if not h:
@@ -149,7 +149,7 @@ class Bank:
             return  # 两边说的是一回事
         told = m.has("recommend") and set(m.slots) & {"material", "color", "occasion", "style", "effect", "warm", "whom"}
         clear = goods or told
-        if m.has("recommend") and (clear and _SEEK.search(m.text) or re.search(r"推荐|怎么穿|穿什么|拿个?主意", m.text)):
+        if clear and _SEEK.search(m.text) or m.has("recommend") and re.search(r"推荐|怎么穿|穿什么|拿个?主意", m.text):
             return
         if clear and kind not in _GOODS:
             return

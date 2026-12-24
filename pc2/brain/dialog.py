@@ -1088,6 +1088,8 @@ class Dialog:
         if len(pool) < 2 and self.focus:
             other = next((s for s in reversed(self.seen) if s != self.focus), None)
             pool = [items[self.focus], items[other]] if other else pool
+        if len(pool) < 2 and re.search(r"你.{0,6}(?:买|选|挑)哪", m.text):
+            return self._recommend(m)  # 还没看过款就问“你要是我你买哪个”
         if len(pool) < 2:
             return Reply("您想比较哪两款？可以说品类或款名，比如大衣和羽绒服。", "clarify", "商品比较")
         asked = [t for k in ("effect", "warm", "feature", "occasion") for t in m.slots.get(k, ())]
@@ -1701,7 +1703,7 @@ class Dialog:
         return Reply("好的，我已经通知店员，请在这里稍等一下。", "ticket", "转人工").act("ticket", kind="转人工", detail=why or m.raw, place=self.here)
 
     def _issue(self, m, kind, word) -> Reply | None:
-        if re.search(r"(?:能|可以|怎么|多久|几天|支持|包)(?:不能|不可以)?(?:退|换|拿回)|退换(?:货)?(?:政策|规则|吗|期)|怎么办|手续|流程|凭证|要带|^退?换?货$", m.text) and m.topics:
+        if re.search(r"(?:能|可以|怎么|多久|几天|支持|包)(?:不能|不可以)?(?:退|换|拿回)|退换(?:货)?(?:政策|规则|吗|期)|怎么办|手续|流程|凭证|要带|运费|到账|^退?换?货$", m.text) and m.topics:
             return self._faq(m)
         if kind == "服务" and re.search(r"不一样|不对|不符|对不上|不一致|有出入", word):
             r = self._ticket(kind, m.raw)

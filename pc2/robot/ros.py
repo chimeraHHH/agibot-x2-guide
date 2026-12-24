@@ -234,7 +234,7 @@ class RosRobot(B.Robot):
         self.source_name, self.source_t = "", -1e9
         self.touch_t = 0.0
         self.touching = False
-        self.registered = False
+        self.registered, self.reg_t = False, -1e9
         self.seq = 0
         self.vol = None
         self.face_now = self.light_now = None
@@ -247,7 +247,6 @@ class RosRobot(B.Robot):
         self.executor.add_node(self.node)
         self.running = True
         threading.Thread(target=self._spin, name="ros", daemon=True).start()
-        self._register()
 
     # ---------------- 收 ----------------
     def _spin(self):
@@ -298,6 +297,7 @@ class RosRobot(B.Robot):
         self._read_task(s)
         self._read_pose(s, now)
         self._read_mc(s, now)
+        self._keep_source(s, now)
         self._read_power(s)
         self._read_health(s, now)
         self._read_people(s, now)
@@ -439,8 +439,16 @@ class RosRobot(B.Robot):
         map_id = self.state.map_id or self.site.get("map", {}).get("id")
         self.nav_pub.publish(fill_nav(self.msg.PncTaskRequest(), self._stamp(), self.seq, action, task, map_id))
 
+    def _keep_source(self, s, now):
+        """开机时运控可能还没起来，运控重启后注册也会失效：没注册上就每隔几秒补一次。"""
+        if now - s.seen.get("mc", -1e9) > 3:
+            self.registered = False
+        elif not self.registered and now - self.reg_t > 6:
+            self._register()
+
     def _register(self):
         """注册自己的输入源，只用于播放预设手臂动作。优先级低于遥控器和 App。"""
+        self.reg_t = self.clock()
         kind = self.srv.SetMcInputSource
 
         def build(action):
@@ -476,6 +484,8 @@ class RosRobot(B.Robot):
         def done(res):
             ok = res is not None and (res.response.header.code == 0 or res.response.state.value == 400)
             self._log("gesture", name=name, ok=ok, code=None if res is None else int(res.response.header.code))
+            if res is not None and not ok:
+                self.registered = False  # 多半是运控重启过，不认识我们了
 
         self.calls.submit("gesture", self.srv.SetMcPresetMotion, SRV + "SetMcPresetMotion", build, done, timeout=0.5, tries=3)
 

@@ -149,6 +149,21 @@ class FromBlank(Base):
             self.do(w, "undo")
         self.assertEqual(len(w.sv.site["points"]), n)
 
+    def test_a_point_named_battery_change_is_used_when_low(self):
+        """现场标一个“换电点”，低电量时机器人就自己走过去等换电池。"""
+        w = self.world(json.loads((DEMO / "site.json").read_text(encoding="utf8")))
+        w.sv.staff_open(False)
+        g = w.sv.site["points"]["shoes"]
+        w.body.x, w.body.y = g["x"] + 0.9, g["y"]
+        w.run(1.5)
+        self.do(w, "mark", name="换电点")
+        self.assertIn("charge", w.sv.site["points"])
+        self.do(w, "link", a="shoes", b="charge")
+        w.body.x, w.body.y, w.body.yaw = (w.sv.site["points"]["home"][k] for k in ("x", "y", "yaw"))
+        w.sv.staff_open(True)
+        w.body.battery = 15
+        self.assertTrue(w.run(150, until=lambda: w.sv.mode == "rest" and w.sv._here() == "charge"), (w.sv.mode, w.sv._here()))
+
     def test_moving_a_point_drops_its_old_paths(self):
         w = self.world(json.loads((DEMO / "site.json").read_text(encoding="utf8")))
         w.sv.staff_open(False)

@@ -53,10 +53,10 @@ details[open] summary::after{content:"收起"}
 <div id="app" hidden>
   <header><div class="mode">现场调试<small id="status">连接中</small></div><button id="back" class="fit">店员台</button></header>
   <main>
-    <div id="lost" class="alert" role="alert" hidden>和机器人断开了，正在重连。需要停车请按机身急停或用遥控器。</div>
+    <div id="lost" class="alert" role="alert" hidden>和机器人断开了，正在重连。需要停车请用遥控器。</div>
     <div id="open" class="card" hidden>正在营业。先结束营业，才能改场地或让机器人试走。<button class="main gap" style="width:100%" id="shut">结束营业，开始调试</button></div>
     <div id="note" class="card" role="status" hidden></div>
-    <div id="moving" hidden><button class="bad gap" id="halt" style="width:100%;min-height:64px;font-size:18px;font-weight:600">停下</button><p class="note">这是软件停车。有危险时直接按机身急停。</p></div>
+    <div id="moving" hidden><button class="bad gap" id="halt" style="width:100%;min-height:64px;font-size:18px;font-weight:600">停下</button><p class="note">这是软件停车。有危险时用遥控器或无线急停，它会卸力，要扶住背后的把手。</p></div>
 
     <div id="mapbox" hidden><svg id="map" role="img" aria-label="店内地图"></svg><div class="tools"><button id="fit">全图</button><button id="here">机器人</button></div></div>
     <div id="pad" class="pad" hidden><button data-drive="0,0.17">左转</button><button data-drive="0.1,0">前进</button><button data-drive="-0.1,0">后退</button><button data-drive="0,-0.17">右转</button></div>

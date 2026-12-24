@@ -261,7 +261,8 @@ class Setup:
                 kind = "way"
             if any(p["name"] == name for p in pts.values()):
                 return f"已经有叫“{name}”的点位，请直接选它"
-            id = next(f"p{n}" for n in range(1, 1000) if f"p{n}" not in pts)
+            power = re.search("换电|充电", name) and "charge" not in pts  # 电量低时机器人自己去这里
+            id = "charge" if power else next(f"p{n}" for n in range(1, 1000) if f"p{n}" not in pts)
             pts[id] = {"name": name, "aliases": [], "say": _way(say), "kind": kind if kind in KINDS else ""}
         elif id not in pts:
             return "没有这个点位"

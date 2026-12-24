@@ -1053,7 +1053,7 @@ class Service:
         return {"ok": True}
 
     def staff_stop(self, who=""):
-        """软件停车。真正的紧急情况请按机身急停或用遥控器。"""
+        """软件停车。真正的紧急情况用遥控器或无线急停。"""
         self.gate = None
         self.mover.cancel("店员停止", "cancelled")
         self.led.event("staff_stop", self._sid, who=who)

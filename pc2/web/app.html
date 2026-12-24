@@ -32,13 +32,13 @@ nav b{position:absolute;top:4px;left:calc(50% + 16px);min-width:20px;padding:0 5
 <div id="app" hidden>
   <header><div class="mode"><span id="mode">连接中</span><small id="where"></small></div><div class="bat" id="bat"></div></header>
   <main>
-    <div id="lost" class="alert" role="alert" hidden>和机器人断开了，正在重连。需要停车请按机身急停或用遥控器。</div>
+    <div id="lost" class="alert" role="alert" hidden>和机器人断开了，正在重连。需要停车请用遥控器。</div>
     <div id="urgent" role="alert"></div>
     <section id="p-live">
       <div class="card" id="why" hidden></div>
       <div class="row big gap"><button id="pause">暂停行走</button><button id="resume" class="main">继续</button></div>
       <div class="gap"><button id="stop" class="bad" style="width:100%">取消当前任务并停下</button></div>
-      <p class="note">这里是软件停车。有危险时请直接按机身急停。</p>
+      <p class="note">这里是软件停车。有危险时用遥控器或无线急停，它会卸力，要扶住背后的把手。</p>
       <h2>让机器人过去</h2>
       <div class="row"><select id="goal" aria-label="目的地"></select><button id="go" class="fit">出发</button></div>
       <h2>对话</h2>

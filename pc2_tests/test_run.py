@@ -3,6 +3,7 @@
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -277,6 +278,32 @@ class Looping(Folder):
         self.addCleanup(b.close)
         self.assertEqual((a.port, b.port), (18410, 18411))
         self.assertTrue(Remote(self.home).base.endswith(":18411"))
+
+
+class Drill(Folder):
+    """整个程序真的跑起来，弄死主程序，看护进程要把它拉回来。"""
+
+    def test_the_whole_program_comes_back_after_a_kill_and_a_freeze(self):
+        from pc2.ops.drill import drill
+
+        probe = only_one(wait=0)
+        if not probe:
+            self.skipTest("这台电脑上正有一个导购程序在跑")
+        probe.close()
+        init(self.home)
+        env = {**os.environ, "X2_HOME": str(self.home), "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+        with open(self.home / "logs/run.log", "w", encoding="utf8") as log:
+            p = subprocess.Popen([sys.executable, "-W", "ignore", "-m", "pc2.watch", "--sim"], env=env, stdout=log, stderr=log)
+        self.addCleanup(lambda: (p.terminate(), p.wait(20)))
+        end = time.monotonic() + 40
+        while not (self.home / "logs/port").exists() and time.monotonic() < end:
+            time.sleep(0.1)
+        time.sleep(1)
+        for kind in ("主程序", "卡死"):
+            took = drill(self.home, Remote(self.home), kind, most=60, say=lambda *_: None)
+            self.assertIsNotNone(took, (kind, (self.home / "logs/run.log").read_text(encoding="utf8")[-800:]))
+        with self.assertRaises(RuntimeError):  # 仿真安装没有语音进程
+            drill(self.home, Remote(self.home), "听声", say=lambda *_: None)
 
 
 class Spoken(unittest.TestCase):

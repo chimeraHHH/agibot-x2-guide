@@ -50,6 +50,8 @@ ok "单独调用带路技能" ./x2 skill guide to=鞋区
 ok "单独调用问答技能" ./x2 skill ask text=几点关门
 ok "单独调用推荐技能" ./x2 skill advise "text=想买一件显瘦的大衣，两千以内"
 sleep 12
+ok "主程序被杀后自己恢复" ./x2 drill 主程序
+ok "主程序卡死后自己恢复" ./x2 drill 卡死
 if systemctl --user show-environment >/dev/null 2>&1; then
   part "开机自启"
   systemd-analyze --user verify "$HOME/.config/systemd/user/x2shop.service"

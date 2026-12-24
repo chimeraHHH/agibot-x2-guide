@@ -514,9 +514,9 @@ class Service:
         return self.router.at(p.x, p.y) if p else None
 
     def _reach(self, point):
-        """现在能不能自己走到这个点位。"""
+        """现在能不能自己走到这个点位。电量低到该换电池时不再接新的带路，改口头指路。"""
         p = self.robot.state.pose
-        return bool(p and (self.mover.active or not self.mover.blockers()) and self.router.reach(p.x, p.y, point))
+        return bool(p and not self.battery_rest and (self.mover.active or not self.mover.blockers()) and self.router.reach(p.x, p.y, point))
 
     def _bars(self, tickets):
         out = [] if self.mobile else ["还没有标好路线"]
@@ -726,7 +726,7 @@ class Service:
         if self._here() == g["point"]:
             self._arrive(g["point"], g["sku"], g["then"])
             return
-        job, why = self.mover.go(g["point"], follow=True, purpose="带路")
+        job, why = (None, "电量低，要先换电池") if self.battery_rest else self.mover.go(g["point"], follow=True, purpose="带路")
         self.lead_info = g
         if job:
             v.guided += 1
@@ -1197,4 +1197,5 @@ class Service:
             "blockers": self.mover.blockers(), "doubt": self.doubt, "speaking": self.voice.text if self.voice.speaking else "", "volume": self.volume,
             "visit": {"id": v.sid, "turns": v.turns, "seconds": round(self.now() - v.begun)} if v else None,
             "kb": self.kb.version, "demo": self.kb.demo, "version": self.version,
+            "speech": {n: bool(c.ready) for n, c in (("听声", getattr(self.voice, "ears", None)), ("播报", getattr(self.voice, "voice", None))) if c is not None},
         }

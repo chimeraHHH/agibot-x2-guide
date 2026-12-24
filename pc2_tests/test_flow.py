@@ -385,6 +385,19 @@ class Flow(unittest.TestCase):
         self.assertEqual(w.body.walked, 0)
         self.assertIn("店员", "".join(w.said[-2:]))
 
+    def test_no_new_guiding_when_the_battery_must_be_swapped(self):
+        w = self.world()
+        w.body.battery = 17
+        w.walk_in()
+        w.run(4)
+        self.assertEqual((w.sv.mode, w.events("greet")), ("rest", []))  # 等换电池时不主动招呼，问它照答
+        said = w.tell("带我去鞋区")
+        self.assertNotRegex(said, "我带您|要我带")
+        self.assertIn("左", said)  # 照资料口头指路
+        w.tell("好的，走吧")
+        w.run(12)
+        self.assertFalse(w.events("nav_start"))
+
     def test_low_battery_asks_for_a_swap_and_rests(self):
         w = self.world()
         w.body.battery = 24

@@ -460,6 +460,21 @@ def cmd_skill(a, home):
     raise SystemExit(0 if got["state"] == "ok" else 1)
 
 
+def cmd_drill(a, home):
+    from .ops.drill import KINDS, drill
+
+    bad = 0
+    for kind in KINDS if a.kind == "全部" else [a.kind]:
+        try:
+            took = drill(home, Remote(home), kind)
+        except (OSError, RuntimeError) as e:
+            print(f"✗ {kind}：{e if isinstance(e, RuntimeError) else '机器人程序没有在运行'}")
+            raise SystemExit(1) from None
+        print(f"✓ {kind}：{took} 秒后恢复，已写进当天报告" if took is not None else f"✗ {kind}：90 秒没有恢复，看 ./x2 logs")
+        bad += took is None
+    raise SystemExit(1 if bad else 0)
+
+
 def cmd_backup(a, home):
     from .home import backup
 
@@ -539,6 +554,7 @@ def main(argv=None):
     p.add_argument("--sim", action="store_true", help="用仿真机体，不连真机")
     p.add_argument("--long", action="store_true", help="清单里带上输入输出和核验方法")
     p.add_argument("--json", nargs="?", const="1", default="", help="输出 JSON；check 时写文件名")
+    add("drill", cmd_drill, "异常演练：弄坏一个进程，看多久恢复").add_argument("kind", nargs="?", default="主程序", choices=["主程序", "卡死", "听声", "播报", "全部"])
     add("ready", cmd_ready, "把自带语音助手还给机器人")
     a = ap.parse_args(argv)
     try:

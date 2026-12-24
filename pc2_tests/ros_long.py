@@ -20,6 +20,7 @@ from pathlib import Path
 from pc2.__main__ import Remote
 from pc2.home import init
 from pc2.ledger import Ledger
+from pc2.ops.drill import tree
 
 ROOT = Path(__file__).resolve().parents[1]
 # 顾客说的话 → 可接受的主题；None 表示只看有没有听见（答案取决于前面聊到哪）
@@ -55,24 +56,6 @@ def voices(home, folder):
                 x = np.concatenate([s.get(p) for p in s.parts(text)]).astype(np.float32)
                 write_wav(f, np.interp(np.arange(0, len(x), step), np.arange(len(x)), x))
     return {text: [folder / f"{k}_{v}.wav" for v in range(3)] for k, text in enumerate(LINES)}
-
-
-def tree(root):
-    """{名字: 进程号}：看护进程下面的主程序和两个语音进程。"""
-    kids, cmds = {}, {}
-    for p in Path("/proc").glob("[0-9]*"):
-        try:
-            kids.setdefault(int((p / "stat").read_text().rsplit(")", 1)[1].split()[1]), []).append(int(p.name))
-            cmds[int(p.name)] = (p / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="ignore")
-        except (OSError, ValueError, IndexError):
-            continue
-    out = {"看护": root}
-    for pid in kids.get(root, []):
-        if "pc2 run" in cmds.get(pid, ""):
-            out["主程序"] = pid
-            for c in kids.get(pid, []):
-                out["播报" if "voice" in cmds.get(c, "") else "听声" if "ears" in cmds.get(c, "") else f"子进程{c}"] = c
-    return out
 
 
 def rss(pid):
@@ -166,6 +149,7 @@ def main(argv=None):
         """一位顾客：走近、说几句、可能跟着走一趟、离开。返回这一单是否顺利。"""
         out["顾客"] += 1
         send(people="none")
+        wait(45, lambda: ask("/api/state").get("mode") == "idle", 0.5)  # 等它回到接待点，下一位才走进来
         mark, fine = top(), True
         time.sleep(0.5)
         send(walk_in=True)

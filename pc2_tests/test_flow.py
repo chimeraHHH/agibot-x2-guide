@@ -71,6 +71,31 @@ class Flow(unittest.TestCase):
         w.run(12)
         self.assertEqual(len(w.events("greet")), 2)
 
+    def test_next_customer_at_the_same_spot_is_greeted(self):
+        """上一位走开几秒后，下一位正好站在同一个位置，也要主动问候。"""
+        w = self.world()
+        p = w.walk_in()
+        w.run(8)
+        w.tell("谢谢，再见")
+        w.leave(p)
+        w.run(8)
+        w.body.people.clear()
+        w.walk_in()
+        w.run(14)
+        self.assertEqual(len(w.events("greet")), 2)
+
+    def test_a_flicker_in_the_people_topic_is_not_a_new_customer(self):
+        w = self.world()
+        p = w.walk_in()
+        w.run(8)
+        w.tell("谢谢，再见")
+        w.run(18)
+        w.body.people.remove(p)
+        w.run(2)
+        w.body.people.append(p)
+        w.run(12)
+        self.assertEqual(len(w.events("greet")), 1)
+
     def test_ignores_chatter_that_is_not_for_the_robot(self):
         w = self.world()
         w.sv.hear("我们等下去吃火锅吧", near=False)

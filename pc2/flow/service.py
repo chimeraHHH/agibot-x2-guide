@@ -24,7 +24,7 @@ from .mover import Mover
 from .route import Router
 
 DEFAULT = {
-    "greet_far": 2.6, "greet_near": 0.55, "greet_gap": 18.0, "greet_same": 75.0, "dwell_s": 1.2,
+    "greet_far": 2.6, "greet_near": 0.55, "greet_gap": 18.0, "greet_same": 75.0, "greet_left": 5.0, "dwell_s": 1.2,
     "first_wait": 8.0, "second_wait": 9.0, "silence_ask": 32.0, "silence_end": 58.0, "left_end": 12.0,
     "ease_factor": 3.0, "fitting_wait": 360.0, "expect_ttl": 45.0, "ticket_call": (30.0, 90.0, 240.0),
     "battery_warn": 25, "battery_rest": 18, "battery_ok": 40, "manual_back_s": 6.0, "fault_clear_s": 5.0,
@@ -78,7 +78,7 @@ class Service:
         self.shop_open = True
         self.token = 0
         self.gate: dict | None = None  # 等“请跟在我后面”说完再起步
-        self.greeted: list = []  # (时间, x, y)
+        self.greeted: list = []  # [问候的时间, x, y, 最后一次看到那里有人]
         self.watch: dict = {}  # 行人 key → 首次停留时间
         self.last_greet = -1e9
         self.back_fail = 0
@@ -148,6 +148,7 @@ class Service:
         if self.skills:
             self.skills.tick()
         self._gate()
+        self._left()
         getattr(self, "_in_" + self.mode, lambda: None)()
         self._desk()
         self._signal()
@@ -543,12 +544,21 @@ class Service:
         return q.x + p.x * c - p.y * s, q.y + p.x * s + p.y * c
 
     def _remember(self, p):
-        self.greeted.append((self.now(), *self._map_xy(p)))
-        self.greeted = self.greeted[-20:]
+        self.greeted.append([self.now(), *self._map_xy(p), self.now()])
 
     def _recent(self, p):
         x, y = self._map_xy(p)
-        return any(self.now() - t < self.cfg["greet_same"] and (x - a) ** 2 + (y - b) ** 2 < 1.0 for t, a, b in self.greeted)
+        return any((x - a) ** 2 + (y - b) ** 2 < 1.0 for _, a, b, _ in self.greeted)
+
+    def _left(self):
+        """问候过的位置空了几秒，说明上一位走了，下一位站到同一处也要问候。感知偶尔漏一两拍不算。"""
+        if not self.greeted:
+            return
+        t, here = self.now(), [self._map_xy(p) for p in self._people()]
+        for g in self.greeted:
+            if any((x - g[1]) ** 2 + (y - g[2]) ** 2 < 1.5 for x, y in here):
+                g[3] = t
+        self.greeted = [g for g in self.greeted if t - g[3] < self.cfg["greet_left"] and t - g[0] < self.cfg["greet_same"]][-20:]
 
     def _greet(self, p):
         self.last_greet = self.now()

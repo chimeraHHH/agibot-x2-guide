@@ -1,6 +1,6 @@
 """打离线安装包：程序 + 语音模型 + 运行库，装的时候不用再下载。
 
-python3 -m pc2.ops.pack               dist/x2shop-版本-aarch64.tar，约 0.6 GB
+python3 -m pc2.ops.pack               dist/x2shop-版本-aarch64.tar，约 0.7 GB
 python3 -m pc2.ops.pack --code-only   只有程序，几百 KB，机器人上已经装过模型时用
 """
 

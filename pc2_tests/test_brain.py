@@ -576,6 +576,29 @@ class Heard(sense.Bank):
         return self.hit
 
 
+class Rules(unittest.TestCase):
+    """规则表 rules.tsv：每一行都配了例句，例句必须真能触发这一行所属的意思。"""
+
+    def test_every_rule_has_a_working_example(self):
+        topics = " ".join(KB.faqs)
+        wrong = []
+        for line in (ROOT / "pc2/brain/rules.tsv").read_text(encoding="utf8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            kind, says, example = line.split("\t")
+            m = KB.nlu.parse(example)
+            group, _, name = kind.partition(":")
+            if group == "issue":
+                ok = (m.slots.get("issue") or ("",))[0] == name
+            elif group == "问答":
+                ok = name not in topics or any(name in t for t in m.topics)  # 店方没写这个主题就不算
+            else:
+                ok = m.has(kind)
+            if not ok:
+                wrong.append((kind, says, example, m.intents))
+        self.assertEqual(wrong, [])
+
+
 class Sense(unittest.TestCase):
     """规则和语义一起定夺：谁有把握听谁的。"""
 

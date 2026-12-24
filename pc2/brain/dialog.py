@@ -94,6 +94,7 @@ class Dialog:
         if not fresh:
             self._by_word(m)
         self._by_price(m, fresh)
+        self._by_traits(m)
         e = None if fresh else self.expect
         if self.kb.sense and not (e and answer.read(e["kind"], m)):
             self.kb.sense.settle(m, bool(e), not fresh and bool(self.offers or self.cart or self.want))
@@ -542,6 +543,16 @@ class Dialog:
             m.skus = hits
             m.slots.pop("budget", None)
             m.slots.pop("category", None)
+
+    def _by_traits(self, m):
+        """“米白那件羊羔毛的还有吗”：没报品类，用颜色和料子指款。全店只有一款对得上才算。"""
+        want = {k: set(m.slots[k]) for k in ("color", "material") if m.slots.get(k)}
+        if not want or m.skus or m.ordinal or m.ref in ("cheap", "dear", "other") or m.slots.get("category") or not re.search(r"[那这][件款个双条只]", m.text):
+            return
+        ok = lambda i: want.get("color", set(i.colors)) & set(i.colors) and want.get("material", {""}) & {"", *i.tags.get("material", ())}
+        hits = [i.sku for i in self.kb.on_sale() if ok(i)]
+        if len(hits) == 1:
+            m.skus = hits
 
     def _in_store(self, m, cats=None) -> list:
         """没聊过具体款时，按顾客说的品类、颜色、材质在全店找。"""
@@ -1603,7 +1614,7 @@ class Dialog:
         step = re.search(r"(大|小)一?(?:点的?)?(?:码|号)|换(大|小)", m.text)
         if not sku:
             if not step:
-                return None
+                return Reply("您想换哪一款？告诉我品类或者款名，我来查有没有别的颜色。", "clarify", "商品推荐") if re.search(r"换.{0,4}(?:颜色|色)", m.text) and not set(m.slots) & {"category", "no_color", "color"} else None
             i = self._pick(m)
             if not i:
                 return Reply("您看中的是哪一款？说颜色加款式就行，比如黑色大衣，我帮您查有没有合适的码。", "clarify", "尺码")
@@ -1690,7 +1701,7 @@ class Dialog:
         return Reply("好的，我已经通知店员，请在这里稍等一下。", "ticket", "转人工").act("ticket", kind="转人工", detail=why or m.raw, place=self.here)
 
     def _issue(self, m, kind, word) -> Reply | None:
-        if re.search(r"(?:能|可以|怎么|多久|几天|支持|包)(?:不能|不可以)?(?:退|换|拿回)|退换(?:货)?(?:政策|规则|吗|期)|怎么办", m.text) and m.topics:
+        if re.search(r"(?:能|可以|怎么|多久|几天|支持|包)(?:不能|不可以)?(?:退|换|拿回)|退换(?:货)?(?:政策|规则|吗|期)|怎么办|手续|流程|凭证|要带|^退?换?货$", m.text) and m.topics:
             return self._faq(m)
         if kind == "服务" and re.search(r"不一样|不对|不符|对不上|不一致|有出入", word):
             r = self._ticket(kind, m.raw)

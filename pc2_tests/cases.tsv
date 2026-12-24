@@ -1,0 +1,147 @@
+# 测试用例集。python3 tools/make_cases.py 按这张表运行全部自动化测试，把结果填进 docs/机器人/测试用例集.md 和 .xlsx
+# 列：赛题要求	类型	情况与操作	预期结果	自动化测试（类名.测试名，skill: 开头的是技能自测）	真机验证清单编号
+# 每一项自动化测试都至少被一条用例引用，test_skills.py 里的 CaseTable 会检查
+迎宾与智能问答	正常	顾客走到面前停下	8 秒内主动问候一次，并挥手	flow.Flow.greets_a_customer_who_walks_up	6.1
+迎宾与智能问答	边界	有人从面前快步走过	不打扰	flow.Flow.does_not_bother_people_walking_past	6.1
+迎宾与智能问答	边界	同一位顾客在面前站了 65 秒	只问候一次；感知短暂丢人再出现，也不当成新顾客	flow.Flow.does_not_greet_the_same_person_twice flow.Flow.a_flicker_in_the_people_topic_is_not_a_new_customer	6.1
+迎宾与智能问答	正常	上一位离开，下一位走来，或正好站到同一个位置	向新顾客再次问候	flow.Flow.no_reply_ends_politely_and_next_customer_is_greeted flow.Flow.next_customer_at_the_same_spot_is_greeted	6.1
+迎宾与智能问答	边界	远处有人聊天，近处有人闲谈，都不是对机器人说	不搭话	flow.Flow.ignores_chatter_that_is_not_for_the_robot	6.1
+迎宾与智能问答	边界	店员打开安静模式	不主动招呼；叫它才回答	flow.Flow.quiet_mode_only_reacts_when_called	
+迎宾与智能问答	正常	问营业时间，用普通话	照店方核实过的资料回答	skill:ask/营业时间	2.3
+迎宾与智能问答	边界	问资料里没有的事，例如寄存、借充电宝	说没有确认过的资料，提出叫店员，不编造	skill:ask/资料里没有的不编 brain.Shopping.unknown_facts_go_to_staff brain.SmallTalkInTheShop.call_them_after_a_failed_answer	
+迎宾与智能问答	边界	连续两句都没听明白	第一次重问，第二次提出叫店员	brain.Shopping.unknown_twice_offers_staff brain.ShortReplies.the_question_is_asked_again_once_then_a_person_is_offered	
+迎宾与智能问答	正常	机器人反问之后，顾客只回一两个字，共 230 多句	按刚才的问题理解，例如“好”就出发、“第二件”就选中	brain.ShortReplies.every_reply_is_understood_in_context	
+迎宾与智能问答	异常	对话程序出错	不退出，照常服务，并开工单请店员	brain.SmallTalkInTheShop.a_bug_in_the_dialogue_never_stops_the_service	
+迎宾与智能问答	边界	店内常见寒暄：还价、说“知道了”	自然回应，不当成没听懂	brain.SmallTalkInTheShop.asking_for_cheaper_before_seeing_anything brain.SmallTalkInTheShop.acknowledging_is_not_a_question	
+迎宾与智能问答	异常	技能没有收到问题内容	拒绝并说明原因	skill:ask/没有内容	
+区域导览	正常	问卫生间、收银台、试衣间、休息区在哪，用不同叫法	说出对应位置；店方写的叫法优先	brain.PlainSite.common_names_are_built_in brain.PlainSite.what_the_store_wrote_wins	
+区域导览	边界	问店里没有登记的地方，例如镜子	说明这个位置没有登记，提出叫店员	brain.Odd.places_not_on_file_are_named_back	
+区域导览	边界	请机器人带着逛一圈，但只标了部分点位	只承诺带到能走到的地方；一个点都没标时请顾客慢慢逛	flow.BeforeMarking.the_tour_only_promises_places_it_can_reach	
+区域导览	边界	完全没标点，或只标一半时，把全部语料说一遍	程序不出错，不答应带路到走不了的地方	flow.BeforeMarking.everything_people_say_is_survivable	
+路线查询与导引	正常	“带我去鞋区”，顾客说“好”	说完请跟我来才起步，走到后报到达并介绍该区；位置误差小于 0.6 米	flow.Flow.leads_to_the_shoe_zone_and_introduces_it flow.Flow.starts_only_after_it_finished_asking_to_follow skill:guide/去鞋区	4.1
+路线查询与导引	正常	用别名指定目的地，例如“沙发”	走到休息区	skill:guide/用别名找点位	4.8
+路线查询与导引	边界	目的地就是现在的位置	不走动，直接说已经到了	skill:guide/本来就在目的地	
+路线查询与导引	异常	目的地不存在	拒绝并说明	skill:guide/点位不存在	
+路线查询与导引	正常	带路途中顾客问几点关门	边走边答，照样走到	flow.Flow.answers_questions_while_walking	
+路线查询与导引	正常	带路途中顾客改去试衣间	确认后换目的地并走到	flow.Flow.changes_destination_on_the_way	
+路线查询与导引	正常	带路途中说“停一下”，再说“继续”，共四种说法	1 秒内停下；再走到终点	flow.Flow.stop_and_continue_by_voice flow.Flow.keep_going_in_many_words	4.4
+路线查询与导引	边界	行走中把“停一下”听成“听一下”	也按停下处理	flow.Flow.sounds_like_stop_is_treated_as_stop_while_walking	
+路线查询与导引	正常	行走中摸头，再摸一次	第一次停下，第二次继续	flow.Flow.touching_the_head_stops_and_touching_again_continues	4.4
+路线查询与导引	异常	有人站在路上	停下，礼貌请让，人走开后走到	flow.Flow.asks_people_to_make_way skill:guide/通道一直有人挡着	4.5
+路线查询与导引	异常	通道被东西挡住	换一条标定过的路线走到	flow.Flow.takes_another_route_when_the_aisle_is_blocked	4.6
+路线查询与导引	边界	挡路的是箱子，对比挡路的是人	箱子 12 秒内换办法；人至少等 25 秒并开口请让	flow.Flow.a_box_in_the_way_is_given_up_sooner_than_a_person	4.6
+路线查询与导引	异常	所有路线都不通	口头指路，叫店员来带	flow.Flow.gives_directions_and_calls_staff_when_no_way_through	
+路线查询与导引	异常	顾客半路停下	停下等，顾客跟上再走	flow.Flow.waits_for_a_customer_who_falls_behind	4.9
+路线查询与导引	异常	顾客半路离开	结束带路，自己回接待点	flow.Flow.goes_home_when_the_customer_left	
+路线查询与导引	异常	导航报“到达”，实际还没到	按实测位置核对，不相信；继续走到	flow.Flow.pnc_reporting_finished_too_early_is_not_believed	
+路线查询与导引	异常	导航请求丢一半，或回报丢六成	重发请求、按位置判断，仍然走到	flow.Flow.survives_lost_requests flow.Flow.survives_lost_feedback flow.Flow.a_resume_request_lost_on_the_way_is_sent_again	
+路线查询与导引	异常	导航完全没有响应	不干等，改口头指路并叫店员	flow.Flow.dead_navigation_falls_back_to_staff	
+商品引流与介绍	正常	问价格	只说店方表格里的价格	skill:ask/价格 brain.Shopping.prices_in_replies_come_from_the_catalogue	
+商品引流与介绍	正常	讲解一款商品并做手势	款号存在、说出的价格与资料一致	skill:explain/讲解一款大衣	
+商品引流与介绍	边界	顾客离得太近时讲解	只说不动，不做手臂动作	skill:explain/顾客离得太近，只说不动 flow.Flow.no_arm_gesture_when_someone_is_too_close	2.7
+商品引流与介绍	异常	讲解不存在的款号	拒绝并说明	skill:explain/款号不存在	
+商品引流与介绍	边界	到了大衣区说“就要这件”“另一款多少钱”	按刚介绍的商品理解	brain.Shopping.arrival_makes_this_one_unambiguous	
+商品引流与介绍	边界	“这个大衣多少钱”，店里有好几款大衣	先问是哪一款，顾客说颜色后报价	brain.Shopping.which_one_then_answer	
+商品引流与介绍	边界	拿价格指代商品，例如“一千五百九十九的那件”	找到对应商品	brain.Odd.pointing_at_a_price	
+商品引流与介绍	正常	问最贵、最便宜	按在售商品的现价回答	brain.Odd.dearest_and_cheapest	
+商品引流与介绍	边界	问店里不卖的（男装、童装），或别家的价格	说明没有，不评论别家价格	brain.Odd.goods_the_shop_does_not_carry brain.Odd.never_talks_about_other_shops_prices	
+商品引流与介绍	正常	一次推荐两款后问价格、面料、掉不掉毛	两款一起回答	brain.Odd.two_offers_are_answered_together	
+问题受理与安全运行	正常	投诉服务	开加急工单，语音叫店员，没人接单会再叫	skill:handoff/投诉加急 flow.Flow.urgent_ticket_is_called_again_until_taken	
+问题受理与安全运行	正常	商品破洞、少扣子、勾丝，店员接单	记成商品问题，记下接单用时	skill:handoff/商品质量，8 秒后店员接单 brain.SmallTalkInTheShop.garment_defects_become_tickets	
+问题受理与安全运行	边界	只说“有问题”	先问清是什么问题，不乱开工单	skill:handoff/说得太笼统先反问	
+问题受理与安全运行	异常	一直没有人接单	如实报告没人接单	skill:handoff/没有人接单	
+问题受理与安全运行	正常	丢了手机、钱包、包	登记失物并叫店员	brain.Odd.lost_things_reach_the_staff	
+问题受理与安全运行	边界	价签和机器人说的不一样；衣服怎么洗	前者开工单并说明以吊牌和收银台为准，后者给洗护建议	brain.Odd.cleaning_is_advice_and_a_wrong_tag_is_a_case	
+问题受理与安全运行	异常	小孩哭着找妈妈；对比小孩要上厕所	前者按紧急叫店员，后者指卫生间	brain.Odd.a_crying_child_is_an_emergency_and_a_toilet_is_not	5.10
+问题受理与安全运行	边界	话里像是出事了，但把握不大	先请店员留意并问一句；顾客说要，才大声叫人	brain.Sense.a_possible_emergency_is_checked_before_shouting brain.Sense.calling_the_staff_needs_more_certainty	
+问题受理与安全运行	异常	顾客说“你撞到我了”	立即结束行走，加急叫店员	flow.Flow.bumping_into_someone_ends_the_walk_and_calls_staff brain.Shopping.collision_report_is_urgent	
+问题受理与安全运行	异常	顾客说地上有水	停下，登记安全隐患；店员处理好之前不走，处理好后主动提出接着带	flow.Flow.wet_floor_stops_walking_until_staff_clears_it flow.Flow.offers_to_go_on_once_the_floor_is_dry flow.Flow.waits_in_place_then_returns_home_after_hazard	
+问题受理与安全运行	异常	店员用遥控器接管	立即交出控制，接管期间一条导航请求也不发；松手后恢复并提出接着带	flow.Flow.remote_control_takes_over_and_hands_back flow.Flow.offers_to_finish_the_walk_after_a_takeover	4.3
+问题受理与安全运行	边界	店员直接把机器人遥控到目的地	恢复后直接介绍，不再走一遍	flow.Flow.introduces_directly_if_staff_already_brought_it_there	
+问题受理与安全运行	边界	停止营业时用遥控器挪动机器人	松手后仍是停止营业，不会自己走	setup.Locate.stays_closed_after_remote	
+问题受理与安全运行	异常	导航不听停止请求	判为故障停机，加急叫店员	flow.Flow.robot_that_ignores_stop_is_reported_as_a_fault	
+个性化推荐与导购	正常	300 组随机的品类、颜色、预算	推荐的每一款都满足说过的条件	brain.Shopping.every_offer_meets_the_stated_conditions	
+个性化推荐与导购	正常	“面试穿的大衣”“一千六以内”	符合预算，正式款优先	skill:advise/场合加预算 brain.Odd.formal_wear_comes_first_for_an_interview	
+个性化推荐与导购	正常	分几句说：看外套、上班穿、一千五以内、不要黑色	条件逐句累加，都满足	brain.Shopping.multi_turn_preferences_accumulate	
+个性化推荐与导购	正常	中途从大衣改看裙子、鞋子	换品类，保留预算等通用偏好	skill:advise/中途改主意 brain.Shopping.switching_category_keeps_general_preferences	
+个性化推荐与导购	边界	预算低到没有货，或条件互相冲突	给最接近的，并说明差在哪一条	skill:advise/预算低到没有货 brain.Shopping.says_how_the_closest_item_differs	
+个性化推荐与导购	异常	想要的款或尺码卖完	说明暂时没有，给有理由的替代	skill:advise/指定款卖完后换推荐 brain.Shopping.out_of_stock_offers_a_reasoned_substitute	
+个性化推荐与导购	正常	“我怕冷，羽绒服和大衣哪个好”	跨品类比较，按顾客说的理由给建议	brain.Shopping.compare_gives_a_recommendation brain.Odd.down_beats_wool_for_warmth	
+个性化推荐与导购	边界	比较两类但没说看重什么	只讲区别，不硬推	brain.Odd.no_opinion_until_the_customer_says_what_matters	
+个性化推荐与导购	正常	限定预算配一整套	总价不超预算，每类一件；穿裙装不再配上衣	brain.Shopping.outfit_stays_within_budget brain.Several.outfits_never_put_a_top_under_a_dress	
+个性化推荐与导购	正常	说身高体重，或脚长、旧尺码标签	换算成店里的尺码	brain.Understanding.body brain.Understanding.size_advice brain.Odd.foot_length_and_height_labels_become_sizes brain.Odd.sizes_in_every_way_people_say_them	
+个性化推荐与导购	边界	“跟不要太高的鞋”“裙子不要黑色的”	排除不要的	brain.Odd.low_heels_only brain.Understanding.negation	
+个性化推荐与导购	正常	“拿件 M 码的大衣试试”	先报符合的，选定后请店员送到试衣间	brain.TryOn.try_a_kind_then_pick_one	
+个性化推荐与导购	正常	看中款式想换颜色	按现有库存给其他颜色	brain.SmallTalkInTheShop.other_colours_come_from_stock	
+自然语言组合购买	正常	一句话买两样，各有尺码和件数	每样的尺码、件数各算各的	skill:order/多件一起买 brain.Several.each_piece_keeps_its_own_size_and_count brain.Shopping.two_sizes_in_one_sentence	6.5
+自然语言组合购买	正常	要两条裙子和一件毛衣，一千五以内	合计按件数算，不超预算	brain.Several.the_total_counts_every_piece brain.Several.vague_pieces_become_a_set_that_remembers_what_was_said	
+自然语言组合购买	正常	选好后说“没有了”“确认”	复述核对，顾客明确确认后才下单；没记进账本就不说成功	brain.Shopping.order_needs_explicit_confirmation brain.Shopping.never_claims_success_without_the_ledger brain.SmallTalkInTheShop.buying_what_was_just_picked	6.5
+自然语言组合购买	边界	确认时没听清，像“跑的可以”	可以据此起步带路，但绝不据此下单	brain.Understanding.half_heard_yes brain.Understanding.half_heard_yes_starts_guiding_but_never_places_an_order	
+自然语言组合购买	正常	下单前换大一码、加一条围巾、又去掉	购物单跟着改	brain.Shopping.change_and_remove	
+自然语言组合购买	边界	数量超过库存	说明只剩几件，其余照样放进购物单	skill:order/数量超过库存 brain.Several.the_rest_still_goes_in_when_one_is_short brain.ShortReplies.quantity_changes_respect_stock	
+自然语言组合购买	异常	确认的一刻刚好被别人买走	不重复卖，如实告诉顾客	skill:order/刚刚卖完 flow.Flow.last_piece_is_not_sold_twice	
+自然语言组合购买	正常	店员确认收款，再确认交付	各只能成功一次，状态依次变化	web.WebTest.order_is_paid_and_handed_over_once	6.5
+场景服务与营销	正常	领券、核销、再次核销	发券成功；第二次核销被拒绝	skill:coupon/发券、核销、重复核销	
+场景服务与营销	边界	当天名额已发完	拒绝并说明	skill:coupon/今天的名额发完	
+场景服务与营销	异常	活动不存在	拒绝并说明	skill:coupon/活动不存在	
+场景服务与营销	边界	两种优惠同时满足；没有领券	优惠不叠加，没领就不减	brain.Shopping.discount_is_never_stacked brain.Shopping.limited_coupon_only_after_claiming	
+场景服务与营销	正常	三十秒风格测试	三个问题后给一整套真实有货的搭配和一张券	skill:style/三个答案 brain.Shopping.style_test_ends_with_a_real_outfit_and_coupon	
+场景服务与营销	异常	风格测试只答了两题	拒绝并说明还差什么	skill:style/答案不够	
+连续服务与运营统计	正常	查看当天统计	接待、咨询、推荐、工单、订单都有数字，时间首尾相连	skill:stats/当天统计 web.StatsTest.time_accounting	6.4
+连续服务与运营统计	边界	查没有营业的日子	各项为零，不报错	skill:stats/没有数据的日子	
+连续服务与运营统计	异常	有人改动过账本记录	核验不通过，指出被改过	skill:stats/记录被人改过 flow.Flow.event_chain_stays_intact	
+连续服务与运营统计	边界	断电半小时；有人协助才走到	断电算离线；有人协助不算一次成功	web.StatsTest.power_loss_counts_as_offline web.StatsTest.assisted_walk_is_not_first_time_right	
+连续服务与运营统计	正常	接待途中店员更新商品资料	接待不中断；下架的不再推荐	flow.Flow.staff_can_update_the_catalogue_during_a_visit brain.Shopping.catalogue_update_drops_removed_items	
+连续服务与运营统计	正常	手机上传新价格表	先列出改动，确认后启用，可以退回旧版	web.WebTest.new_prices_need_confirmation_and_can_be_rolled_back	
+连续服务与运营统计	正常	上传收银系统导出的商品表、库存表	表头不同、有标题行也认得；库存表只改件数	brain.Catalogue.till_export_with_one_row_per_size web.WebTest.daily_stock_from_the_till_changes_counts_only	
+连续服务与运营统计	异常	上传坏文件，或缺少必填列	说明缺什么，不影响正在用的资料	web.WebTest.broken_file_never_replaces_the_store web.WebTest.unknown_upload_says_what_is_missing	
+连续服务与运营统计	异常	资料里有重复款号、活动价高于原价、尺码写错	逐行指出问题，跳过错的，其余照用	brain.Catalogue.bad_rows_are_reported_and_skipped brain.Catalogue.dates_written_by_spreadsheets	
+连续服务与运营统计	正常	空白模板下载、填写、上传	模板的表名、必填列、下拉选项都与程序一致	brain.Catalogue.blank_template_matches_the_program web.WebTest.blank_template_can_be_downloaded_and_is_understood brain.Catalogue.demo_catalogue_is_clean_and_marked_as_demo	
+连续服务与运营统计	正常	导出明细、日报；顾客说的话里带网页代码	能导出；内容按文字显示，不会执行	web.WebTest.exports web.WebTest.hostile_text_is_escaped_in_report run.Looping.daily_report_and_backup	6.4
+连续服务与运营统计	边界	单独调用技能	不计入顾客统计	skills.Calling.customer_statistics_ignore_skill_runs	
+听懂普通话和武汉话	正常	184 句开发语料，含武汉话说法	每句答对主题，且必须出现、不能出现的内容都符合	brain.Corpus.development_corpus	2.6
+听懂普通话和武汉话	正常	“几多钱”“冇得”“把我看哈”“带我克”	转成普通话意思；普通话原句不被改动	brain.Text.dialect brain.Text.dialect_keeps_ordinary_words skill:ask/武汉话问卫生间	2.6
+听懂普通话和武汉话	边界	识别把“试衣间”写成“是衣间”等同音错字	自动改正；正常句子不误改	brain.Text.corrector	
+听懂普通话和武汉话	正常	数字、价格、预算的各种说法	都换算正确；尺码、年份、楼层不当成钱	brain.Text.numbers brain.Text.money brain.Text.the_many_ways_to_state_a_budget brain.Text.counts_and_speech	
+听懂普通话和武汉话	正常	一句话里有场合、颜色、品类、预算、尺码、版型	全部提取	brain.Understanding.conditions brain.Understanding.single_characters_need_context	
+听懂普通话和武汉话	边界	两个识别器结果不同，其中一个是乱码	选能听懂的那个	flow.Flow.picks_the_recogniser_that_makes_sense	
+听懂普通话和武汉话	边界	从没见过的说法	语义模型按意思接住；每一种意思都有对应回答	brain.Sense.unheard_of_wording brain.Sense.every_label_has_an_answer	
+听懂普通话和武汉话	边界	语义模型和规则意见不同	说得清楚的话听规则；没把握就承认没听懂；个别碰巧的词不算需求	brain.Sense.a_clear_sentence_is_never_overruled brain.Sense.plain_shopping_talk_is_never_overruled brain.Sense.not_sure_means_not_understood brain.Sense.one_stray_word_is_not_a_request	
+听懂普通话和武汉话	异常	没有装语义模型	只按规则照常服务	brain.Sense.without_the_model_rules_still_work	
+听懂普通话和武汉话	正常	规则表和例句表自查	每条规则的例句都能触发，每条例句都用得上	brain.Rules.every_rule_has_a_working_example brain.Sense.every_example_table_row_is_used	
+听懂普通话和武汉话	正常	机器人说话时有人插话	回声降低 15 分贝以上，插话保留	speech.Sound.echo_drops_and_a_person_talking_over_it_survives	2.4
+听懂普通话和武汉话	异常	机器人自己的声音传回麦克风，中途还调大音量	不当成顾客说话	speech.Sound.its_own_voice_is_not_a_customer_even_when_the_volume_jumps flow.Flow.own_voice_heard_back_is_not_a_customer flow.Flow.leftover_echo_while_speaking_is_not_a_customer	2.5
+听懂普通话和武汉话	边界	四个麦克风有先后，其中一个坏了	自动对齐，忽略坏的	speech.Sound.microphones_are_lined_up_and_a_dead_one_is_ignored	
+听懂普通话和武汉话	正常	一句话说完	只送出一次；没人说话时原样通过	speech.Sound.a_sentence_is_cut_out_and_sent_once speech.Sound.silence_passes_through_untouched	
+听懂普通话和武汉话	正常	播报数字、尺码、款号、英文和品牌名	按人的读法念，不漏字；店方可以指定读法	speech.Reading.numbers_sizes_and_codes_are_read_the_way_people_say_them speech.Reading.no_digit_or_letter_code_is_left_for_the_voice_to_skip speech.Reading.brand_names_follow_the_store speech.Reading.sentences_keep_every_character_and_stay_short run.Spoken.english_is_never_skipped run.Spoken.store_can_teach_a_reading speech.Sound.pack_recordings_and_synthesis_share_one_loudness	2.1
+听懂普通话和武汉话	正常	现场听力测试	给出普通话、武汉话各自的听懂比例	setup.Exam.listening_exam setup.Exam.near_threshold_saved setup.Exam.view	2.6
+断网、断电、关键部件异常	异常	整机断电后恢复	订单不丢，未结束的接待和订单各找回，账本完整	flow.Flow.power_cut_keeps_orders_and_closes_the_visit	5.7
+断网、断电、关键部件异常	异常	换电池后被推回接待点；或没人推动	先按接待点找位置；找不到再按断电前的位置	setup.Locate.power_cycle_tries_home_first setup.Locate.power_cycle_without_being_moved setup.Locate.restart_uses_last_pose skill:locate/断电后在接待点找回位置	3.6
+断网、断电、关键部件异常	异常	定位丢失	停下，自己重新定位后接着带；一直找不到就叫店员，问答照常	flow.Flow.position_lost_halfway_is_found_again_and_the_trip_goes_on flow.Flow.position_lost_halfway_and_never_found flow.Flow.relocalizes_by_itself_and_calls_staff_if_it_cannot skill:locate/一直找不回	5.9
+断网、断电、关键部件异常	异常	没有定位时请它带路	拒绝行走，说明原因，请店员带	flow.Flow.without_position_it_still_serves_and_does_not_walk skill:guide/定位丢失时拒绝行走	5.9
+断网、断电、关键部件异常	异常	定位结果和估计差得远	不敢自己走，等店员核对；店员可以指定它在哪	setup.Locate.wrong_place_blocks_walking setup.Locate.staff_says_where_it_is setup.Locate.probe_finds_yaw_sign	3.5
+断网、断电、关键部件异常	异常	按下急停，再解除	停机开工单；恢复后工单自动办结，提出接着带	flow.Flow.emergency_stop_then_automatic_recovery flow.Flow.offers_to_finish_the_walk_after_an_emergency_stop flow.Flow.fault_ticket_closes_after_recovery_and_reopens_next_time	5.1
+断网、断电、关键部件异常	异常	机器人跌倒	停机；扶起后必须有人确认安全才恢复	flow.Flow.fall_needs_a_person_to_confirm	
+断网、断电、关键部件异常	边界	电量 24%、17%、换好电池	依次提醒、停止接新的带路并去换电点、恢复服务	flow.Flow.low_battery_asks_for_a_swap_and_rests flow.Flow.no_new_guiding_when_the_battery_must_be_swapped setup.FromBlank.a_point_named_battery_change_is_used_when_low	6.2
+断网、断电、关键部件异常	异常	关节过热	歇着不走，问答照常	flow.Flow.overheated_joints_rest_instead_of_walking	6.3
+断网、断电、关键部件异常	异常	麦克风没有声音	开工单；恢复后自己办结，不再喊人；重启后也接得上	flow.Flow.microphone_failure_is_reported flow.Flow.device_ticket_closes_itself_once_fixed flow.Flow.open_device_tickets_survive_a_restart	
+断网、断电、关键部件异常	异常	本地播报不可用	改用机器人自带的声音，并记录	speech.Fallback.uses_the_robots_own_voice_when_local_speech_is_down flow.Flow.speech_failure_is_recorded_and_service_continues	5.8
+断网、断电、关键部件异常	异常	语音进程突然退出	自动重启，通信不受杂音影响	speech.Watch.a_crashed_child_is_reported_and_restarted speech.Watch.messages_go_both_ways_and_stray_prints_do_not_break_it	5.8
+断网、断电、关键部件异常	异常	整个程序真实运行时杀掉主程序、让它卡死	自动恢复，屏幕显示用了几秒	run.Drill.the_whole_program_comes_back_after_a_kill_and_a_freeze	5.6
+断网、断电、关键部件异常	异常	行走中主程序退出或卡住	看护程序先让机器人停下，再重启主程序	run.Watching.a_crash_while_walking_stops_the_robot_then_restarts run.Watching.a_freeze_while_walking_is_caught_quickly run.Watching.a_freeze_before_the_first_sign_of_life run.Looping.sign_of_life_carries_the_walk run.Looping.without_a_watchdog_it_stops_the_robot_and_leaves	5.6
+断网、断电、关键部件异常	异常	程序重启时，机器人还在执行上次的导航	先停掉旧任务；已经走完的不动	run.Interrupted.a_restarted_program_stops_the_old_walk run.Interrupted.a_finished_walk_is_left_alone	5.6
+断网、断电、关键部件异常	异常	程序内部偶发一次错误；对比连续出错	一次记录后继续；连续出错交给看护程序重启	run.Looping.one_error_is_logged_and_survived run.Looping.repeated_errors_hand_over_to_the_watchdog	
+断网、断电、关键部件异常	边界	正常停止程序	正在走就先停，存好数据，不再出发	run.Watching.shutdown_lets_the_program_finish run.Watching.clean_exit_ends_the_watch run.Looping.shutdown_on_the_way_home_does_not_set_off_again	5.5
+断网、断电、关键部件异常	异常	场地文件或价格表损坏	自动换回最近一份能用的，留下坏文件，并说明	run.Home.a_broken_site_file_falls_back_to_the_last_good_one run.Home.a_broken_price_list_falls_back_to_the_last_good_one run.Home.bad_site_files_say_what_to_do run.Watching.bad_settings_are_not_retried	
+部署、规范与交接	正常	空白场地：建图、标点、标路线、试走、验收	全部在手机上完成；没标点前只口头服务，绝不自己走	setup.FromBlank.blank_store_talks_but_never_walks setup.FromBlank.map_mark_walk	3.1
+部署、规范与交接	边界	撤销标点、移动点位、重新建图	跟着清掉受影响的路线和点位	setup.FromBlank.points_and_undo setup.FromBlank.moving_a_point_drops_its_old_paths setup.FromBlank.new_map_clears_marks	
+部署、规范与交接	正常	第一次安装；再装一次	生成随机口令和数据目录；不覆盖已有数据	run.Home.first_use_makes_a_private_folder_with_random_pins run.Home.running_it_again_changes_nothing run.Home.pins_are_not_easy_to_guess run.Home.set_pin	1.2
+部署、规范与交接	异常	同时启动两个导购程序	第二个拒绝启动	run.Looping.only_one_program_may_command_the_robot	
+部署、规范与交接	边界	网页端口被占用	换端口，命令行仍能找到	run.Looping.the_command_line_finds_the_real_port	
+部署、规范与交接	正常	没登录、口令错五次、只读口令	看不到内容；锁定；只能看不能操作	web.WebTest.nothing_is_visible_without_login web.WebTest.wrong_pin_locks web.WebTest.view_only_pin_cannot_operate web.WebTest.setup_page_needs_staff web.WebTest.login_survives_restart_of_the_program	1.6
+部署、规范与交接	异常	别的网站冒充店员操作；调用没有开放的功能	拒绝	web.WebTest.other_sites_cannot_forge_requests web.WebTest.only_listed_operations	
+部署、规范与交接	正常	通过网页完成标点、试走	与现场调试页一致	web.WebTest.setup_over_http	3.1
+部署、规范与交接	正常	开机预演一遍常见问答	不留下顾客记录	run.Spoken.rehearsal_covers_the_shop_and_leaves_no_trace	
+部署、规范与交接	正常	技能包自测：35 条用例全部运行	每条符合写明的预期；技能谎报成功会被查出	skills.SelfCheck.every_case_behaves_as_written skills.Calling.a_skill_that_lies_is_caught_by_the_check skills.Calling.descriptions_are_complete skills.CaseTable.every_automated_check_is_in_the_case_table	
+部署、规范与交接	边界	接待顾客时调用技能；技能名或参数写错	不打断顾客；说明哪里不对；同时只运行一个	skills.Calling.one_at_a_time_and_never_during_a_visit skills.Calling.question_skill_does_not_disturb_the_customer skills.Calling.wrong_name_or_argument_is_explained skills.Calling.goes_home_by_itself_after_a_walk_in_open_hours	
+部署、规范与交接	正常	对照测试的公平性	两边起点、随机种子相同；没有异常时成绩相同；到没到按真实位置判；基线随时能停	compare.Compare.both_sides_start_equal_when_nothing_goes_wrong compare.Compare.the_same_seed_gives_the_same_trip compare.Compare.reported_arrival_is_checked_against_the_true_position compare.Compare.a_gap_is_only_claimed_over_the_abnormal_cases compare.Compare.field_walks_judged_bad_by_a_person_do_not_count flow.Flow.the_plain_walk_used_for_comparison_can_still_be_stopped	4.10

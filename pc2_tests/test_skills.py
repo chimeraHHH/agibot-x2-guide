@@ -26,6 +26,21 @@ class SelfCheck(unittest.TestCase):
                 self.assertIn((name, kind), kinds, "每个技能都要有正常和异常用例")
 
 
+class CaseTable(unittest.TestCase):
+    def test_every_automated_check_is_in_the_case_table(self):
+        """交给评委的用例集和实际运行的测试一一对得上：没有空口说的用例，也没有漏写的测试。"""
+        from pc2_tests import run_cases
+
+        have = {f"skill:{c[0]}/{c[2]}" for c in skill_check.CASES}
+        for m in run_cases.MODULES:
+            for suite in unittest.defaultTestLoader.loadTestsFromName(f"pc2_tests.test_{m}"):
+                have |= {".".join([m, t.id().split(".")[-2], t.id().split(".")[-1][5:]]) for t in suite}
+        cases = run_cases.cases()
+        used = {x for c in cases for x in c["proof"]}
+        self.assertEqual((used - have, have - used), (set(), set()))
+        self.assertEqual({c["kind"] for c in cases}, {"正常", "边界", "异常"})
+
+
 class Calling(unittest.TestCase):
     def test_descriptions_are_complete(self):
         for s in REG.values():

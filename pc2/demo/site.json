@@ -1,0 +1,30 @@
+{
+  "说明": "示例场地：按店内照片估算的示意平面，坐标虚构，只用于仿真",
+  "demo": true,
+  "store": {"name": "ANNA ABIGAL", "mall": "武昌万象城", "robot_name": "小安", "open": "10:00", "close": "22:00"},
+  "map": {"id": "demo_map", "name": "demo_store", "start": {"u": 100, "v": 200, "yaw": 0.0}},
+  "points": {
+    "home": {"name": "接待点", "aliases": ["门口接待点", "起点"], "x": 1.0, "y": 1.3, "yaw": 3.14, "kind": "home", "say": "就在店门口"},
+    "door": {"name": "店门口", "aliases": ["门口", "大门", "入口", "出口", "出店"], "x": 0.6, "y": 0.9, "yaw": 3.14, "kind": "exit", "say": "进门的地方"},
+    "w1": {"name": "屏幕前", "x": 2.2, "y": 0.9, "yaw": 0.0, "kind": "way", "say": "中间大屏幕前面"},
+    "coat": {"name": "外套区", "aliases": ["大衣区", "外衣区", "羽绒服区"], "x": 4.0, "y": 2.2, "yaw": 1.57, "side": "left", "say": "进门沿左边通道往里走"},
+    "suit": {"name": "西装区", "aliases": ["西装架", "套装区"], "x": 6.2, "y": 2.2, "yaw": 1.57, "side": "left", "say": "左边通道里段，外套区再往里"},
+    "w2": {"name": "右通道口", "x": 2.4, "y": -1.6, "yaw": 0.0, "kind": "way", "say": "右边通道口"},
+    "dress": {"name": "裙装区", "aliases": ["裙子区", "连衣裙区"], "x": 4.0, "y": -2.2, "yaw": -1.57, "side": "right", "say": "进门沿右边通道往里走"},
+    "knit": {"name": "针织区", "aliases": ["毛衣区", "针织衫区"], "x": 5.6, "y": -2.2, "yaw": -1.57, "side": "right", "say": "右边通道中段，裙装区再往里"},
+    "shirt": {"name": "衬衫区", "aliases": ["衬衣区"], "x": 6.8, "y": -2.2, "yaw": -1.57, "side": "right", "say": "右边通道里段"},
+    "pants": {"name": "裤装区", "aliases": ["裤子区"], "x": 7.2, "y": 2.2, "yaw": 1.57, "side": "left", "say": "左边通道最里面"},
+    "rest": {"name": "休息区", "aliases": ["沙发", "坐的地方", "坐一下", "休息的地方", "歇脚", "歇一下"], "x": 6.6, "y": 0.4, "yaw": 3.14, "say": "大屏幕背面的沙发"},
+    "jewelry": {"name": "配饰柜", "aliases": ["饰品柜", "饰品区", "配饰区", "首饰柜", "玻璃柜"], "x": 7.8, "y": -0.5, "yaw": 3.14, "say": "沙发旁边的玻璃柜"},
+    "bags": {"name": "包包陈列格", "aliases": ["包包区", "包区", "包柜"], "x": 9.0, "y": -2.0, "yaw": -1.57, "side": "right", "say": "店铺右后方的陈列格"},
+    "shoes": {"name": "鞋区", "aliases": ["鞋包区", "鞋子区", "鞋台", "鞋架", "鞋柜", "鞋包展台"], "x": 9.0, "y": 2.4, "yaw": 1.57, "side": "left", "say": "店铺左后方的长展台"},
+    "fitting": {"name": "试衣间", "aliases": ["试衣区", "更衣室", "换衣服的地方", "试衣服的地方", "试穿的地方"], "x": 10.0, "y": 0.4, "yaw": 0.0, "say": "店铺最里面的白色小间", "private": true},
+    "cashier": {"name": "收银台", "aliases": ["付款的地方", "结账的地方", "前台", "买单的地方", "收银"], "x": 8.6, "y": -0.6, "yaw": -0.6, "say": "店铺后面中间位置"}
+  },
+  "paths": [
+    ["home", "door"], ["home", "w1"], ["w1", "w2"], ["w1", "coat"], ["coat", "suit"], ["suit", "pants"], ["pants", "shoes"],
+    ["w2", "dress"], ["dress", "knit"], ["knit", "shirt"], ["shirt", "bags"], ["pants", "rest"], ["rest", "jewelry"], ["jewelry", "cashier"],
+    ["cashier", "fitting"], ["shoes", "fitting"], ["bags", "cashier"], ["shirt", "jewelry"]
+  ],
+  "staff": {"pin": "2468", "call": "店员"}
+}

@@ -285,9 +285,11 @@ class NLU:
         if re.search(r"(?:跟|根)(?:不要|别|不|莫)(?:要)?(?:太|很|那么)?高|不要高跟|(?:低|矮|平|粗)跟|平底|不带跟", text):
             s["no_category"] = [*s.get("no_category", []), "高跟鞋"]
             s["category"] = [c for c in s.get("category", []) if c != "高跟鞋"] or ["鞋子"]
-        if re.search(r"(?:皮肤|肤色|脸).{0,5}[黄黑暗]|显黑", text):  # 说的是肤色，不是要这个颜色
+        if re.search(r"(?:皮肤|肤色|脸).{0,5}[黄黑暗]|显黑|我(?:人)?(?:比较|有点|很|挺|偏|长得|晒)[黄黑]", text):  # 说的是肤色，不是要这个颜色
             s.pop("color", None)
             s["effect"] = ["显白"]
+        elif re.search(r"我(?:人|皮肤)?(?:比较|很|挺|偏|长得|还算)白", text):
+            s.pop("color", None)
         for key, scanner in self.tags.items():
             good, bad = _tag_hits(scanner, text)
             if good:
@@ -427,8 +429,14 @@ class NLU:
             drop("paid")
         if m.has("order") and m.has("recommend") and not (s.get("category") or m.skus or m.ref or m.ordinal):
             drop("order")  # “我想要一件能天天穿的”还没说要哪件
+        if m.has("care") and s.get("feature") and s.get("category") and re.search(r"(?:想|要|找|有|来|买|挑).{0,8}(?:皱|烫|熨|洗|打理|脏|起球|掉毛)的", text):
+            drop("care")  # “想要件不容易皱的衬衫”是在挑衣服
+            it += [] if m.has("recommend") else ["recommend"]
         if m.has("order") and m.has("pay") and re.search(r"买单这", text):
             drop("pay")
+        if m.has("pay") and (s.get("category") or m.skus) and re.search(r"[拿要买来][一两二三]?(?:件|条|双|个|套)", text):
+            drop("pay")  # “外套拿一件S码的，结账”：先把东西记上
+            it += [] if m.has("order") else ["order"]
         if m.has("order", "outside") and re.search(r"(?:拿|提|搬)(?:一?下)?(?:行李|东西|箱子|孩子)", text) and not goods:
             drop("order", "recommend")
         if m.has("coupon") and m.has("recommend") and re.search(r"(?:能穿|就行|就好|就可以)$", text):

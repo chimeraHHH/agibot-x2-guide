@@ -85,7 +85,7 @@ _ALOUD = {"旁人", "闲聊", "outside"}
 _TALK = _ALOUD | {"repeat", "thanks", "bye", "who", "help", "weather", "time", "joke", "photo", "wait"}
 _COSTLY = {"staff", "issue", "lost", "bye"}  # 会惊动店员或结束接待，要更有把握
 _WEAR = re.compile(r"买|衣|穿|款|码|颜色|色|搭|试|鞋|包|裙|裤|送|礼|推荐")
-_WANT = re.compile(r"[搞整弄来找]一?[件条双个套]|推荐|(?:想|要|打算|准备|考虑)(?:要|买|看|找|挑|选|入)|帮我(?:挑|选|找|拿)|给我(?:挑|选|找|拿)|^(?:来|找|挑|选|看)|拿个?主意")
+_WANT = re.compile(r"卖得|最火|值得|[搞整弄来找]一?[件条双个套]|推荐|(?:想|要|打算|准备|考虑)(?:要|买|看|找|挑|选|入|换|备|添)|帮我(?:挑|选|找|拿)|给我(?:挑|选|找|拿)|^(?:来|找|挑|选|看)|拿个?主意")
 _SEEK = re.compile(r"需要|看看|看一下|有没有|有什么|有哪些|有冇得")
 _ANY = re.compile(r"的(?:都|还)?有(?:没有|吗|么|冇|几款|哪些)$")
 _ASKS = re.compile(r"(?:这层|楼上|楼下|商场|附近|旁边|周围).{0,3}有|在哪|哪里有|哪有|怎么走|往哪|去哪|几楼")
@@ -204,8 +204,8 @@ def _outranked(m, kind, sure) -> bool:
         return True
     if m.has("guide", "where") and (goods or m.places):
         return kind in ("tour", "merchant", "price") or kind == "lost" and sure < 0.75
-    if goods and m.has("order", "stock", "size_range", "match", "compare"):
-        return kind in ("size", "price", "tour", "recommend", "material")
+    if goods and m.has("order", "stock", "size_range", "match", "compare", "fitting") and kind in ("size", "price", "tour", "recommend", "material", "match"):
+        return True
     if kind == "price" and (m.has("cheaper", "coupon", "pricier") or "budget" in m.slots or "预算" in m.text):
         return True
     if kind == "size" and m.has("match", "compare", "recommend", "fitting"):
@@ -215,7 +215,7 @@ def _outranked(m, kind, sure) -> bool:
 
 def _seeking(m) -> bool:
     """明说了要买、要看什么样的：这是最普通的购物话，语义不许插手（实测它会把“推荐两双鞋”当成投诉）。"""
-    if _WANT.search(m.text) or _ANY.search(m.text) or m.has("recommend") and re.search(r"怎么穿|穿什么", m.text):
+    if _WANT.search(m.text) or _ANY.search(m.text) or m.has("recommend") and re.search(r"怎么穿|穿(?:什么|哪[个种]|啥)", m.text):
         return True
     x = _SEEK.search(m.text)  # “有没有好看的包”算，“西装里面有没有内衬”不算
     return bool(x and (set(m.slots) & (_TASTE | {"budget", "size", "feature"}) or any(w in m.text[x.end() :] for w in m.slots.get("said", ()))))

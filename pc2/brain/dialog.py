@@ -168,7 +168,7 @@ class Dialog:
             if r:
                 return r
         issue = m.slots.get("issue")
-        if issue and not m.has("care", "size", "staff") and not (issue[1] in ("起球", "掉色") and m.has("recommend")):
+        if issue and not m.has("care", "size", "staff") and not (m.has("recommend") and (issue[1] in ("起球", "掉色") or issue[0] == "设备" and m.slots.get("category"))):
             r = self._issue(m, *issue)
             if r:
                 return r

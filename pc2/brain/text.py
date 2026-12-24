@@ -86,6 +86,11 @@ _BUDGET = [(re.compile(p), k) for p, k in _BUDGET]
 
 def money(text: str) -> dict:
     """抽取预算，返回 {min,max}；没有就返回空。左右类放宽一成。"""
+    m = re.search(rf"({NUM})([来多])(?:块|元)", text)
+    if m and (number(m[1]) or 0) >= 50:  # “三百来块”是三百上下，“三百多块”不到四百
+        v = number(m[1])
+        unit = 10 ** (len(str(v)) - 1)
+        return {"max": int(v * 1.1), "about": v} if m[2] == "来" else {"max": v + unit - 1, "about": v + unit // 3}
     for word, value in _LOOSE.items():
         text = text.replace(word, f"{value}")
     text = re.sub(r"(?<=\d)k(?![a-z0-9])", "000", text)

@@ -429,6 +429,50 @@ class Flow(unittest.TestCase):
             w.run(3)
             self.assertGreater(w.body.speed, 0.1, x)
 
+    def test_wet_floor_stops_walking_until_staff_clears_it(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.tell("地上有水，好滑", cut=True)
+        w.run(2)
+        self.assertLess(w.body.speed, 0.05)
+        t = w.led.tickets()[0]
+        self.assertEqual((t["kind"], t["urgent"]), ("安全隐患", 1))
+        w.tell("带我去看鞋子")
+        w.tell("好的")
+        w.run(6)
+        self.assertFalse(w.sv.mover.active)
+        for x in w.led.tickets():
+            w.sv.staff_ticket(x["id"], "done", "小李", "拖干了")
+        w.run(3)
+        w.tell("带我去看鞋子")
+        w.tell("好的")
+        self.ended(w)
+        self.assertEqual(w.last("nav_end")["outcome"], "arrived")
+
+    def test_offers_to_go_on_once_the_floor_is_dry(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.tell("那边地上有水", cut=True)
+        w.run(8)
+        w.sv.staff_ticket(w.led.tickets()[0]["id"], "done", "小李", "拖干了")
+        w.run(8)
+        self.assertIn("还没走完", " ".join(w.said[-2:]))
+
+    def test_waits_in_place_then_returns_home_after_hazard(self):
+        w = self.world()
+        self.lead(w)
+        self.ended(w)
+        w.tell("这里地面湿滑")
+        w.tell("谢谢，再见")
+        w.run(30)
+        self.assertEqual(w.sv.mode, "idle")
+        self.assertNotEqual(w.sv._here(), w.sv.home)
+        w.sv.staff_ticket(w.led.tickets()[0]["id"], "done", "小李", "")
+        w.run(60)
+        self.assertEqual(w.sv._here(), w.sv.home)
+
     def test_microphone_failure_is_reported(self):
         w = self.world()
         w.sv.handle({"type": "mic", "ok": False})

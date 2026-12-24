@@ -63,6 +63,7 @@ class Mover:
         self.log = log or (lambda kind, **kw: None)
         self.stamp = stamp or (lambda: int(now() * 1000))
         self.job: Job | None = None
+        self.bars: list[str] = []  # 外部给的禁行理由，例如地上有水
         self._last_task = 0
 
     # ---------------- 对外 ----------------
@@ -76,7 +77,7 @@ class Mover:
 
     def blockers(self, starting=True) -> list[str]:
         """为什么现在不能走。空列表表示可以走。starting：还没起步，要求更严。"""
-        s, now, out = self.robot.state, self.now(), []
+        s, now, out = self.robot.state, self.now(), list(self.bars)
         if s.health.level in ("stop", "nowalk"):
             out.append(s.health.text or "机器人有故障")
         elif s.health.level == "hot" and starting:

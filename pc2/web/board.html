@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运营看板</title>
+<style>
+:root{color-scheme:light;--page:#f4f4f3;--surface-1:#fff;--text-primary:#191919;--text-secondary:#666;--grid:#e6e6e6;--axis:#cfcfcd;--series-1:#257de0;--series-1-soft:#84b9f3;--warning:#fbb315;--critical:#dc3c3d;--rest:#c9c9c7;--good-text:#006c10;--hover:#f4f4f3}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0f0f0f;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#2c2c2c;--axis:#444;--series-1:#338ced;--series-1-soft:#1757ac;--warning:#fbb315;--critical:#dc3c3d;--rest:#4d4d4b;--good-text:#0aac23;--hover:#232323}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text-primary);font:15px/1.5 system-ui,-apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif}
+main{max-width:1240px;margin:0 auto;padding:20px 20px 60px}
+h1{font-size:22px;margin:0;font-weight:650}
+h2{font-size:15px;margin:0;font-weight:600}
+.top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:16px}
+.top h1{margin-right:auto}
+select,button,.btn{font:inherit;color:inherit;min-height:40px;padding:0 14px;border:1px solid var(--grid);border-radius:10px;background:var(--surface-1);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+:focus-visible{outline:3px solid var(--series-1);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+.card{background:var(--surface-1);border:1px solid var(--grid);border-radius:14px;padding:16px;grid-column:span 6;min-width:0;margin:0}
+.wide{grid-column:1/-1}
+.tile{grid-column:span 2;padding:14px 16px}
+.tile .v{font-size:28px;font-weight:650;line-height:1.2;margin-top:4px;white-space:nowrap}
+.tile .v small{font-size:15px;font-weight:500;color:var(--text-secondary);margin-left:3px}
+.tile p{margin:4px 0 0;color:var(--text-secondary);font-size:13px}
+.lab{color:var(--text-secondary);font-size:14px}
+.head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+.head h2{margin-right:auto}
+.head button{min-height:32px;padding:0 10px;font-size:13px;color:var(--text-secondary)}
+.sub{color:var(--text-secondary);font-size:13px;margin:0 0 10px}
+.note{border:1px solid var(--warning);border-radius:12px;padding:10px 14px;margin:0 0 14px;background:var(--surface-1)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--text-secondary);margin-top:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+svg{display:block;width:100%;overflow:visible}
+svg text{fill:var(--text-secondary);font-size:12px}
+svg text.val{fill:var(--text-primary)}
+svg .hit{fill:transparent;cursor:default}
+svg g.m:hover .mark,svg g.m:focus .mark{filter:brightness(1.12)}
+svg g.m:focus{outline:none}
+svg g.m:focus-visible .hit{stroke:var(--text-primary);stroke-width:1.5}
+.scroll{overflow:auto;max-height:420px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--grid);vertical-align:top}
+th{color:var(--text-secondary);font-weight:500;position:sticky;top:0;background:var(--surface-1)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.sec td{padding-top:18px;font-weight:600}
+.dim{color:var(--text-secondary)}
+#tip{position:fixed;z-index:9;background:var(--surface-1);border:1px solid var(--axis);border-radius:10px;padding:8px 12px;font-size:13px;pointer-events:none;box-shadow:0 4px 16px rgb(0 0 0/.14);max-width:260px}
+#tip b{display:block;font-size:15px}
+#tip span{color:var(--text-secondary)}
+.empty{color:var(--text-secondary);padding:20px 0}
+[hidden]{display:none!important}
+.fade{opacity:.55}
+@media (max-width:1000px){.tile{grid-column:span 4}.card:not(.tile){grid-column:1/-1}}
+@media (max-width:560px){main{padding:14px 12px 40px}.tile{grid-column:span 6}.tile .v{font-size:24px}}
+@media print{.top select,.top button,.top .btn,.head button{display:none}.card{break-inside:avoid}}
+</style>
+</head>
+<body class="viz-root">
+<main id="main">
+  <div class="top"><h1 id="title">运营看板</h1>
+    <select id="span" aria-label="日期范围"></select>
+    <button id="verify">核验账本</button><a class="btn" id="report" target="_blank">当日报告</a>
+    <select id="dump" aria-label="导出明细"><option value="">导出明细</option><option value="events">全部事件</option><option value="orders">订单</option><option value="tickets">工单</option><option value="trips">带路</option><option value="exceptions">异常与返工</option><option value="coupons">优惠券</option></select>
+    <a class="btn" href="/">店员台</a></div>
+  <p class="note" id="demo" hidden>当前是示例商品资料或仿真运行，下面的数字不代表真实经营。</p>
+  <p class="note" id="proof" role="status" hidden></p>
+  <div class="grid" id="grid"></div>
+</main>
+<div id="tip" hidden></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) k.startsWith("on") ? n.addEventListener(k.slice(2), v) : v != null && v !== false && n.setAttribute(k, v); n.append(...kids.flat().filter(x => x != null)); return n; };
+const sv = (tag, attrs = {}, ...kids) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); n.append(...kids.flat().filter(x => x != null)); return n; };
+const pct = x => x == null ? "—" : (x * 100).toFixed(1) + "%";
+const dur = s => s >= 3600 ? `${Math.floor(s / 3600)} 小时 ${String(Math.floor(s % 3600 / 60)).padStart(2, "0")} 分` : s >= 60 ? `${Math.round(s / 60)} 分钟` : `${Math.round(s)} 秒`;
+const at = (ts, day) => new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", ...(day ? { month: "2-digit", day: "2-digit" } : {}), hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(ts * 1000);
+const num = x => x == null ? "—" : x.toLocaleString("zh-CN");
+let K = null, span = new URLSearchParams(location.search).get("span") || "today", asTable = {};
+
+/* ---- 提示框 ---- */
+function tip(node, value, label) {
+  const show = e => {
+    $("tip").replaceChildren(el("b", {}, value), el("span", {}, label)); $("tip").hidden = false;
+    const r = node.getBoundingClientRect(), t = $("tip").getBoundingClientRect(), x = e.clientX ?? r.left + r.width / 2, y = e.clientY ?? r.top;
+    $("tip").style.left = Math.max(8, Math.min(innerWidth - t.width - 8, x + 14)) + "px"; $("tip").style.top = Math.max(8, y - t.height - 12) + "px";
+  };
+  node.setAttribute("tabindex", "0"); node.setAttribute("role", "img"); node.setAttribute("aria-label", `${label}：${value}`);
+  node.addEventListener("pointermove", show); node.addEventListener("focus", show);
+  for (const k of ["pointerleave", "blur"]) node.addEventListener(k, () => $("tip").hidden = true);
+  return node;
+}
+/* 顶端圆角、基线直角的柱 */
+const column = (x, y, w, h) => { const r = Math.min(4, w / 2, h); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; };
+const barPath = (x, y, w, h) => { const r = Math.min(4, h / 2, w); return `M${x},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h - r}Q${x + w},${y + h} ${x + w - r},${y + h}H${x}Z`; };
+const ticks = max => { const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(s => max / s <= 4) || 1e4; const out = []; for (let v = 0; v < max + step; v += step) out.push(v); return out; };
+function tableOf(head, rows) { return el("div", { class: "scroll" }, el("table", {}, el("tr", {}, head.map((h, i) => el("th", { class: i && typeof rows[0]?.[i] === "number" ? "n" : "" }, h))), rows.map(r => el("tr", {}, r.map(c => el("td", { class: typeof c === "number" ? "n" : "" }, c == null ? "—" : typeof c === "number" ? num(c) : c)))))); }
+
+function hbars(box, rows, unit) {
+  if (!rows.length) return box.append(el("p", { class: "empty" }, "这段时间没有记录"));
+  const W = box.clientWidth || 480, left = Math.min(150, Math.max(...rows.map(r => r[0].length)) * 14 + 12), H = 30, max = Math.max(...rows.map(r => r[1]), 1), room = W - left - 56;
+  const s = sv("svg", { viewBox: `0 0 ${W} ${rows.length * H}`, height: rows.length * H });
+  rows.forEach(([name, v, more], i) => {
+    const w = Math.max(v ? 3 : 0, room * v / max), y = i * H;
+    s.append(tip(sv("g", { class: "m" }, sv("rect", { class: "hit", x: 0, y, width: W, height: H }), Object.assign(sv("text", { x: left - 10, y: y + 20, "text-anchor": "end" })), v ? sv("path", { class: "mark", d: barPath(left, y + 7, w, 16), fill: "var(--series-1)" }) : null, sv("text", { class: "val", x: left + w + 8, y: y + 20 }, num(v))), `${num(v)} ${unit}`, more ? `${name}，${more}` : name));
+    s.lastChild.querySelector("text").textContent = name;
+  });
+  box.append(s);
+}
+function columns(box, rows, unit) {
+  if (!rows.some(r => r[1])) return box.append(el("p", { class: "empty" }, "这段时间没有记录"));
+  const W = box.clientWidth || 480, P = 180, left = 34, max = Math.max(...rows.map(r => r[1])), T = ticks(max), top = T[T.length - 1], slot = (W - left) / rows.length, w = Math.min(24, slot * .62), y = v => 10 + P - P * v / top;
+  const s = sv("svg", { viewBox: `0 0 ${W} ${P + 34}`, height: P + 34 });
+  T.forEach(t => s.append(sv("line", { x1: left, x2: W, y1: y(t), y2: y(t), stroke: t ? "var(--grid)" : "var(--axis)", "stroke-width": 1 }), sv("text", { x: left - 8, y: y(t) + 4, "text-anchor": "end" }, t)));
+  const every = Math.ceil(rows.length / Math.max(1, Math.floor((W - left) / 44)));
+  rows.forEach(([name, v, long], i) => {
+    const x = left + slot * i + (slot - w) / 2;
+    s.append(tip(sv("g", { class: "m" }, sv("rect", { class: "hit", x: left + slot * i, y: 10, width: slot, height: P }), v ? sv("path", { class: "mark", d: column(x, y(v), w, 10 + P - y(v)), fill: "var(--series-1)" }) : null, v === max ? sv("text", { class: "val", x: x + w / 2, y: y(v) - 5, "text-anchor": "middle" }, num(v)) : null), `${num(v)} ${unit}`, long || name));
+    if (i % every === 0) s.append(sv("text", { x: x + w / 2, y: P + 28, "text-anchor": "middle" }, name));
+  });
+  box.append(s);
+}
+const LANE = [["接待与带路", ["talk", "lead"], "var(--series-1)"], ["待机迎宾、返回", ["idle", "back"], "var(--series-1-soft)"], ["换电、启动、停业", ["rest", "boot", "closed", "off"], "var(--rest)"], ["人工接管", ["manual"], "var(--warning)"], ["故障、离线", ["fault", "offline"], "var(--critical)"]];
+const lane = m => LANE.find(l => l[1].includes(m)) || LANE[2];
+function timeline(box, segs) {
+  if (!segs.length) return box.append(el("p", { class: "empty" }, "这段时间没有运行记录"));
+  const day = t => Math.floor((t + 28800) / 86400), days = {};
+  for (let [a, b, m] of segs) while (a < b) { const d = day(a), end = Math.min(b, (d + 1) * 86400 - 28800); (days[d] ||= []).push([a, end, m]); a = end; }
+  const list = Object.entries(days).slice(-7), W = box.clientWidth || 900, left = list.length > 1 ? 56 : 0, base = d => d * 86400 - 28800;
+  const lo = Math.min(...list.map(([d, x]) => Math.floor((x[0][0] - base(d)) / 3600))), hi = Math.max(...list.map(([d, x]) => Math.ceil((x[x.length - 1][1] - base(d)) / 3600)), lo + 1), px = (t, d) => left + (W - left) * ((t - base(d)) / 3600 - lo) / (hi - lo);
+  const H = 36, s = sv("svg", { viewBox: `0 0 ${W} ${list.length * H + 22}`, height: list.length * H + 22 });
+  const step = [1, 2, 3, 4, 6].find(k => (hi - lo) / k * 48 <= W - left) || 6;
+  for (let h = lo; h <= hi; h += step) { const x = left + (W - left) * (h - lo) / (hi - lo); s.append(sv("line", { x1: x, x2: x, y1: 0, y2: list.length * H, stroke: "var(--grid)" }), sv("text", { x, y: list.length * H + 17, "text-anchor": h === lo ? "start" : h + step > hi ? "end" : "middle" }, `${h}点`)); }
+  list.forEach(([d, x], r) => {
+    if (left) s.append(sv("text", { x: 0, y: r * H + 22 }, new Date(base(d) * 1000 + 288e5).toISOString().slice(5, 10)));
+    const merged = []; for (const [a, b, m] of x) { const L = lane(m), last = merged[merged.length - 1]; last && last[2] === L && a - last[1] < 2 ? (last[1] = b, last[3][m] = (last[3][m] || 0) + b - a) : merged.push([a, b, L, { [m]: b - a }]); }
+    for (const [a, b, L, parts] of merged) { const x0 = px(a, d), w = Math.max(1.2, px(b, d) - x0 - (px(b, d) - x0 > 6 ? 1 : 0)); s.append(tip(sv("g", { class: "m" }, sv("rect", { class: "hit", x: x0 - 2, y: r * H, width: w + 4, height: H }), sv("rect", { class: "mark", x: x0, y: r * H + 8, width: w, height: 20, fill: L[2], rx: w > 8 ? 2 : 0 })), dur(b - a), `${Object.keys(parts).map(m => K.modes[m]).join("、")}，${at(a)} 至 ${at(b)}`)); }
+  });
+  box.append(s, el("div", { class: "legend" }, LANE.map(l => el("span", {}, el("i", { style: `background:${l[2]}` }), l[0]))));
+}
+
+function card(id, title, sub, draw, head, rows, wide) {
+  const c = el("section", { class: "card" + (wide ? " wide" : "") }), box = el("div");
+  const btn = head && el("button", { "aria-pressed": !!asTable[id], onclick: () => { asTable[id] = !asTable[id]; render(); } }, asTable[id] ? "看图" : "看表格");
+  c.append(el("div", { class: "head" }, el("h2", {}, title), btn), sub ? el("p", { class: "sub" }, sub) : "", box);
+  $("grid").append(c);
+  asTable[id] ? box.append(rows.length ? tableOf(head, rows) : el("p", { class: "empty" }, "这段时间没有记录")) : draw(box);
+}
+const tile = (label, v, unit, note) => $("grid").append(el("div", { class: "card tile" }, el("div", { class: "lab" }, label), el("div", { class: "v" }, v, unit ? el("small", {}, unit) : null), el("p", {}, note)));
+
+function render() {
+  const k = K, g = $("grid"), y = scrollY; g.replaceChildren();
+  $("demo").hidden = !(k.demo || k.sim);
+  tile("有效工时", k.serve_h.toFixed(1), "小时", `营业 ${k.open_h.toFixed(1)} 小时`);
+  tile("技术可用率", pct(k.availability), "", `最长连续 ${k.steady_h.toFixed(1)} 小时`);
+  tile("带路完成率", pct(k.guide_rate), "", `${k.guide_ok}/${k.guides} 次，首次合格 ${k.guide_first} 次`);
+  tile("回答等待", k.latency_p50 == null ? "—" : k.latency_p50.toFixed(1), k.latency_p50 == null ? "" : "秒", k.latency_p95 == null ? "还没有语音对话" : `95% 在 ${k.latency_p95.toFixed(1)} 秒内`);
+  tile("接待", num(k.engaged), "批", `对话 ${num(k.turns)} 轮`);
+  tile("成交", num(k.paid), "单", `共 ${num(k.revenue)} 元`);
+  card("time", "运行时间线", "", b => timeline(b, k.segments), ["状态", "时长", "占比"], Object.entries(k.time).sort((a, b) => b[1] - a[1]).map(([m, s]) => [k.modes[m], dur(s), pct(s / Object.values(k.time).reduce((a, b) => a + b, 0))]), true);
+  const hs = Object.keys(k.hours).map(Number), H = hs.length ? Array.from({ length: Math.max(...hs) - Math.min(...hs) + 1 }, (_, i) => Math.min(...hs) + i) : [];
+  card("hours", "每小时接待批次", "", b => columns(b, H.map(h => [`${h}点`, k.hours[h] || 0, `${h}点到${h + 1}点`]), "批"), ["时段", "批次"], H.map(h => [`${h}点到${h + 1}点`, k.hours[h] || 0]));
+  card("funnel", "从接待到成交", "按接待批次统计，同一位顾客只算一次", b => hbars(b, k.funnel.map(([n, v], i) => [n, v, i && k.funnel[0][1] ? `占接待 ${pct(v / k.funnel[0][1])}` : ""]), "批"), ["环节", "批次", "占接待"], k.funnel.map(([n, v]) => [n, v, k.funnel[0][1] ? pct(v / k.funnel[0][1]) : "—"]));
+  const tp = Object.entries(k.topics);
+  card("topics", "顾客在问什么", tp.length > 10 ? `次数最多的 10 类，共 ${tp.length} 类` : "", b => hbars(b, tp.slice(0, 10), "次"), ["主题", "次数"], tp);
+  const sold = Object.fromEntries(k.sold);
+  card("rec", "推荐最多的商品", "", b => hbars(b, k.recommended.map(([s, n]) => [(k.names[s] || s).slice(0, 10), n, sold[s] ? `成交 ${sold[s]} 件` : "还没有成交"]), "次"), ["款号", "商品", "推荐次数", "成交件数"], k.recommended.map(([s, n]) => [s, k.names[s] || "", n, sold[s] || 0]));
+  card("kinds", "顾客反馈的问题", k.tickets ? `已办结 ${k.ticket_done}/${k.tickets}，店员接单中位用时 ${k.ticket_wait == null ? "—" : dur(k.ticket_wait)}` : "", b => hbars(b, Object.entries(k.ticket_kinds), "件"), ["类型", "件数"], Object.entries(k.ticket_kinds));
+  const promo = [["已领取", k.coupons], ["已使用", k.coupon_used], ["用券成交", k.coupon_orders]];
+  card("promo", "优惠券效果", "", b => k.coupons ? hbars(b, promo, "张") : b.append(el("p", { class: "empty" }, "这段时间没有发券")), ["环节", "数量"], promo);
+  const m = el("section", { class: "card wide" }, el("div", { class: "head" }, el("h2", {}, "验收指标")));
+  let last; const t = el("table", {}, el("tr", {}, el("th", {}, "指标"), el("th", {}, "数值"), el("th", {}, "怎么算")));
+  for (const [grp, name, v, how] of k.rows) { if (grp !== last) t.append(el("tr", { class: "sec" }, el("td", { colspan: 3 }, last = grp))); t.append(el("tr", {}, el("td", {}, name), el("td", { style: "font-weight:600" }, v), el("td", { class: "dim" }, how))); }
+  m.append(el("div", { style: "overflow:auto" }, t)); g.append(m);
+  const x = el("section", { class: "card wide" }, el("div", { class: "head" }, el("h2", {}, "未完成、返工与人工介入")), el("p", { class: "sub" }, "编号对应账本里的原始事件，可以逐条核对"));
+  x.append(k.exceptions.length ? tableOf(["编号", "时间", "类别", "经过"], [...k.exceptions].reverse().map(e => [String(e.id), at(e.ts, true), e.what, e.note])) : el("p", { class: "empty" }, "没有记录")); g.append(x);
+  scrollTo(0, y);
+}
+async function load() {
+  $("main").classList.add("fade");
+  try {
+    const r = await fetch(`/api/kpi?span=${encodeURIComponent(span)}`);
+    if (r.status === 401) return location.href = "/";
+    const next = await r.json(); if (!r.ok) throw Error(next.why);
+    const same = K && JSON.stringify({ ...K, until: 0 }) === JSON.stringify({ ...next, until: 0 }); K = next;
+    const want = [["today", "今天"], ["5d", "近 5 天"], ["all", "全部"], ...K.days.map(d => [d, d])];
+    if ($("span").options.length !== want.length) $("span").replaceChildren(...want.map(([v, n]) => el("option", { value: v }, n)));
+    $("span").value = span; $("report").href = `/api/export?what=report&span=${span === "today" ? K.days[0] || "all" : span.length === 10 ? span : "all"}`;
+    if (!same) render();
+  } catch (e) { $("proof").hidden = false; $("proof").textContent = `暂时读不到数据：${e.message}`; }
+  finally { $("main").classList.remove("fade"); }
+}
+$("span").onchange = e => { span = e.target.value; load(); };
+$("dump").onchange = e => { if (e.target.value) location.href = `/api/export?what=${e.target.value}&span=${span.length === 10 ? span : "all"}`; e.target.value = ""; };
+$("verify").onclick = async () => { const r = await (await fetch("/api/verify")).json(); $("proof").hidden = false; $("proof").textContent = r.ok ? `账本完整：共 ${num(r.count)} 条记录，逐条校验通过，末条校验值 ${r.tail}` : `账本不完整：${r.tail}（共核验 ${r.count} 条）`; };
+let w = innerWidth; addEventListener("resize", () => { if (innerWidth !== w && K) { w = innerWidth; render(); } });
+fetch("/api/me").then(r => r.json()).then(r => { if (r.store) $("title").textContent = `${r.store} 运营看板`; });
+load(); setInterval(() => !document.hidden && (span === "today" || span.endsWith("d") || span === "all") && load(), 10000);
+</script>
+</body>
+</html>

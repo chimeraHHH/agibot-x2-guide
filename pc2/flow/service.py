@@ -376,7 +376,9 @@ class Service:
             elif act == "halt":
                 v.tour = []
                 self.gate = None
-                self.mover.cancel("碰到人", "interrupted")
+                if self.mode == "lead":
+                    self._set("talk", a.get("why", "碰到人"))
+                self.mover.cancel(a.get("why", "碰到人"), "interrupted")
             elif act == "tour":
                 v.tour = list(a["stops"])
                 self._next_stop(token)
@@ -447,7 +449,7 @@ class Service:
 
     def _settle(self, why=""):
         """没有顾客了：在接待点就待机，不在就回去。"""
-        if self._here() == self.home:
+        if self._here() == self.home or self.mover.bars:
             self.back_fail = 0
             self._set("idle", why)
         elif self.mover.active:
@@ -827,6 +829,7 @@ class Service:
         if int(t * 2) == getattr(self, "_desk_t", None):
             return
         self._desk_t = int(t * 2)
+        self._hazards()
         for x in self.led.tickets(("open",)):
             n = self.called.get(x["id"], 0)
             steps = self.cfg["ticket_call"]
@@ -841,6 +844,20 @@ class Service:
                     self.dialog.order = {**self.dialog.order, "state": "expired"}
         if int(t) % 2 == 0:
             self.snapshot = self._snap()
+
+    def _hazards(self):
+        """地上有水、有碎玻璃这类隐患，店员处理好之前机器人不自己走。"""
+        had = bool(self.mover.bars)
+        self.mover.bars = ["现场有安全隐患，等店员处理好"] if any(x["kind"] == "安全隐患" for x in self.led.tickets()) else []
+        if self.mover.bars and self.mode == "back":
+            self.mover.cancel("现场有安全隐患")
+            self._set("idle", "现场有安全隐患，原地服务")
+        elif had and not self.mover.bars:
+            self.led.event("hazard_clear")
+            if self.mode == "idle" and not self.visit:
+                self._settle("隐患已处理")
+            elif self.mode == "talk" and self.broken:
+                self._take_up("那边已经处理好了。")
 
     def _order_moved(self, order):
         """店员点了收款或交付：如果是眼前这位顾客，当面告诉他。"""
@@ -992,6 +1009,10 @@ class Service:
         if self.visit:
             self.mover.cancel("店员结束接待")
             self._end("staff")
+
+    def staff_remember(self, tokens):
+        """网页登录凭证存进账本，机器人程序重启后店员不用重新登录。"""
+        self.led.put("web_tokens", tokens)
 
     def staff_ask(self, text, who=""):
         """店员在手机上替顾客打字提问，等同于对机器人说话。"""

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+<title>店员台</title>
+<style>
+:root{color-scheme:light;--bg:#f4f4f3;--card:#fff;--ink:#191919;--sub:#666;--line:#e4e4e2;--soft:#ededeb;--main:#191919;--on-main:#fff;--good:#006c10;--warn:#8a5a00;--bad:#c42b2c;--bad-soft:#fdeceb;--warn-soft:#fdf3dc;--focus:#257de0}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f0f0f;--card:#191919;--ink:#efefef;--sub:#9c9c9c;--line:#2e2e2e;--soft:#262626;--main:#efefef;--on-main:#191919;--good:#5fd070;--warn:#f0b840;--bad:#ff8583;--bad-soft:#3a1b1b;--warn-soft:#33280f;--focus:#6aabf1}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:48px;padding:0 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;touch-action:manipulation}
+button.main{background:var(--main);color:var(--on-main);border-color:var(--main)}
+button.bad{color:var(--bad);border-color:currentColor}
+button:disabled,button.main:disabled{background:var(--soft);border-color:var(--line);color:var(--sub);cursor:default;opacity:.75}
+button:active:not(:disabled){transform:scale(.98)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+input,select,textarea{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+textarea{min-height:88px;resize:vertical}
+h2{font-size:15px;font-weight:600;color:var(--sub);margin:24px 0 8px}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;gap:12px;align-items:center}
+header .mode{font-weight:600;font-size:18px;flex:1;min-width:0}
+header .mode small{display:block;font-weight:400;font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .bat{font-variant-numeric:tabular-nums;font-size:15px}
+main{padding:0 16px;max-width:640px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:12px}
+.row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.row>.fit{flex:none}
+.gap{margin-top:10px}
+.big button{min-height:72px;font-size:18px;font-weight:600}
+.note{color:var(--sub);font-size:14px;margin:8px 0 0}
+.alert{background:var(--bad-soft);color:var(--bad);border-radius:16px;padding:12px 16px;margin-top:12px;font-weight:600}
+.alert.warn{background:var(--warn-soft);color:var(--warn);font-weight:400}
+.code{font-size:32px;font-weight:700;letter-spacing:.12em;line-height:1.1}
+.tag{display:inline-block;font-size:13px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--sub);white-space:nowrap}
+.tag.bad{background:var(--bad-soft);color:var(--bad)}.tag.good{color:var(--good)}
+.feed{max-height:46vh;overflow:auto;margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.say{max-width:86%;padding:8px 12px;border-radius:14px;font-size:15px;overflow-wrap:anywhere}
+.say.robot{background:var(--card);border:1px solid var(--line);align-self:flex-start}.say.guest{background:var(--main);color:var(--on-main);align-self:flex-end}
+.say.log{align-self:center;color:var(--sub);font-size:13px;padding:0;text-align:center}
+nav{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 8px calc(6px + env(safe-area-inset-bottom));z-index:5}
+nav button{flex:1;border:0;background:none;border-radius:10px;font-size:15px;color:var(--sub);min-height:52px;position:relative}
+nav button[aria-current=page]{color:var(--ink);font-weight:700;background:var(--soft)}
+nav b{position:absolute;top:4px;left:calc(50% + 16px);min-width:20px;padding:0 5px;border-radius:99px;background:var(--bad);color:#fff;font-size:12px;line-height:20px;font-weight:600}
+@media (prefers-color-scheme:dark){nav b{color:#191919}}
+.sizes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.sizes button{min-height:44px;padding:0 12px;font-size:15px}.sizes .zero{color:var(--bad)}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px}
+.switch+.switch{border-top:1px solid var(--line)}
+input[type=checkbox]{appearance:none;flex:none;width:52px;height:32px;min-height:0;padding:0;border-radius:99px;background:var(--soft);border:1px solid var(--line);position:relative;cursor:pointer}
+input[type=checkbox]::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:var(--sub);transition:transform .15s}
+input[type=checkbox]:checked{background:var(--main)}input[type=checkbox]:checked::after{transform:translateX(20px);background:var(--on-main)}
+input[type=range]{padding:0;accent-color:var(--main)}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));max-width:608px;margin:auto;background:var(--main);color:var(--on-main);padding:12px 16px;border-radius:12px;z-index:9;opacity:0;pointer-events:none;transition:opacity .15s}
+#toast.on{opacity:1}
+#login{max-width:360px;margin:18vh auto 0;padding:0 20px}
+#login h1{font-size:24px;margin:0 0 4px}
+[hidden]{display:none!important}
+ul{margin:6px 0 0;padding-left:20px}
+a{color:inherit}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>店员台</h1>
+  <p class="note" id="shop"></p>
+  <label class="gap" style="display:block">您的称呼<input id="name" autocomplete="nickname" maxlength="8" placeholder="例如：小李"></label>
+  <label class="gap" style="display:block">口令<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" required></label>
+  <p class="alert" id="wrong" hidden></p>
+  <button class="main gap" style="width:100%">进入</button>
+</form>
+
+<div id="app" hidden>
+  <header><div class="mode"><span id="mode">连接中</span><small id="where"></small></div><div class="bat" id="bat"></div></header>
+  <main>
+    <div id="lost" class="alert" role="alert" hidden>和机器人断开了，正在重连。需要停车请按机身急停或用遥控器。</div>
+    <div id="urgent" role="alert"></div>
+    <section id="p-live">
+      <div class="card" id="why" hidden></div>
+      <div class="row big gap"><button id="pause">暂停行走</button><button id="resume" class="main">继续</button></div>
+      <div class="gap"><button id="stop" class="bad" style="width:100%">取消当前任务并停下</button></div>
+      <p class="note">这里是软件停车。有危险时请直接按机身急停。</p>
+      <h2>让机器人过去</h2>
+      <div class="row"><select id="goal" aria-label="目的地"></select><button id="go" class="fit">出发</button></div>
+      <h2>对话</h2>
+      <div class="feed" id="feed" tabindex="0" aria-label="最近的对话"></div>
+      <div class="row gap"><input id="words" maxlength="100" aria-label="要说的话" placeholder="打字，让机器人说或回答"></div>
+      <div class="row gap"><button id="speak">机器人照着说</button><button id="ask">当作顾客提问</button></div>
+    </section>
+    <section id="p-todo" hidden><h2>订单</h2><div id="orders"></div><h2>顾客需要帮助</h2><div id="tickets"></div></section>
+    <section id="p-goods" hidden>
+      <h2>核销优惠券</h2>
+      <div class="row"><input id="coupon" inputmode="numeric" maxlength="6" placeholder="四位券码" aria-label="券码"><button id="use" class="fit">核销</button></div>
+      <h2>库存</h2>
+      <input id="find" type="search" placeholder="款号、名称或品类" aria-label="查找商品">
+      <div id="items"></div>
+    </section>
+    <section id="p-more" hidden>
+      <div class="card">
+        <label class="switch">营业中<input type="checkbox" id="open"></label>
+        <label class="switch">安静模式（不主动打招呼）<input type="checkbox" id="quiet"></label>
+        <label class="switch">音量<input type="range" id="vol" min="20" max="100" step="5" style="max-width:55%"></label>
+      </div>
+      <h2>机器人</h2>
+      <div class="row"><button data-do="stand">站好</button><button data-do="locate">重新定位</button></div>
+      <div class="row gap"><button data-do="finish">结束这次接待</button></div>
+      <h2>现场备注</h2>
+      <textarea id="memo" maxlength="300" placeholder="人工帮忙、返工或异常的经过，会写进当天报告"></textarea>
+      <button id="keep" class="gap" style="width:100%">记下来</button>
+      <h2>更新商品和资料</h2>
+      <div class="card">
+        <p style="margin:0">当前版本 <span id="ver"></span></p>
+        <p class="note">选“店方资料.xlsx”，或“商品.csv”等单张表。会先检查，确认后才启用。</p>
+        <button id="pick" class="gap" style="width:100%">选择文件</button>
+        <input type="file" id="file" accept=".xlsx,.csv" multiple aria-label="选择资料文件" hidden>
+        <div id="check"></div>
+        <div id="history"></div>
+      </div>
+      <h2>统计</h2>
+      <div class="row"><button onclick="location.href='/board'">打开运营看板</button></div>
+    </section>
+  </main>
+  <nav aria-label="主导航"><button data-tab="live">现场</button><button data-tab="todo">待办<b id="n" hidden></b></button><button data-tab="goods">商品</button><button data-tab="more">更多</button></nav>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k.startsWith("on") ? n.addEventListener(k.slice(2), v) : v === true ? n.setAttribute(k, "") : v !== false && v != null && n.setAttribute(k, v);
+  n.append(...kids.flat().filter(x => x != null));
+  return n;
+};
+let S = null, me = null, items = null, known = new Set(), started = false, failing = 0;
+
+async function api(path, body, raw) {
+  const o = { headers: { "X-Shop": "1" } };
+  if (body !== undefined) Object.assign(o, { method: "POST", body: raw ? body : JSON.stringify(body) });
+  const r = await fetch(path, { ...o, signal: AbortSignal.timeout ? AbortSignal.timeout(raw ? 60000 : 8000) : undefined });
+  const j = await r.json();
+  if (r.status === 401) { show(false); throw Error("请先登录"); }
+  if (!r.ok) throw Error(j.why || "没有成功");
+  return j;
+}
+let timer;
+function toast(t) { $("toast").textContent = t; $("toast").classList.add("on"); clearTimeout(timer); timer = setTimeout(() => $("toast").classList.remove("on"), 2600); }
+async function act(name, args = {}, done = "", btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("/api/do", { name, args });
+    toast(r.ok ? (r.why || done || "好了") : r.why || "没有成功");
+    await poll();
+    return r.ok;
+  } catch (e) { toast(e.message === "Failed to fetch" ? "机器人没有回应，请再试一次" : e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+/* ---- 提醒音：紧急工单和新订单 ---- */
+let ac;
+function beep(n) {
+  try {
+    ac ||= new (window.AudioContext || window.webkitAudioContext)();
+    for (let i = 0; i < n; i++) { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .28; o.frequency.value = 880; g.gain.setValueAtTime(.2, t); g.gain.exponentialRampToValueAtTime(.001, t + .22); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .24); }
+    navigator.vibrate?.(Array(n).fill([180, 100]).flat());
+  } catch (_) {}
+}
+
+/* ---- 刷新 ---- */
+const ago = s => s < 60 ? Math.max(0, Math.round(s)) + " 秒" : s < 3600 ? Math.round(s / 60) + " 分钟" : Math.round(s / 3600) + " 小时";
+const HOLD = { customer: "顾客让它停", staff: "店员暂停", follow: "在等顾客跟上", external: "被遥控暂停", locate: "在确认位置", touch: "有人摸头让它停" };
+async function poll() {
+  try {
+    const s = await api("/api/state");
+    failing = 0; $("lost").hidden = true; S = s; draw(s);
+  } catch (e) { if (me && ++failing >= 2) { $("lost").hidden = false; $("mode").textContent = "连接中断"; } }
+}
+function draw(s) {
+  $("mode").textContent = s.mode_name + (s.visit ? `，第 ${s.visit.turns} 轮对话` : "");
+  $("where").textContent = [s.goal ? `前往${s.goal}` : `在${s.at}`, ...s.hold.map(h => HOLD[h] || h), s.speaking && `正在说：${s.speaking}`].filter(Boolean).join("，");
+  $("bat").textContent = s.battery == null ? "" : `电量 ${s.battery}%${s.charging ? " 充电中" : ""}`;
+  $("bat").style.color = s.battery != null && s.battery <= 25 ? "var(--bad)" : "";
+  const why = [s.health !== "ok" && s.health_text, ...s.blockers].filter((x, i, a) => x && a.indexOf(x) === i);
+  $("why").hidden = !why.length || s.mode === "closed";
+  $("why").replaceChildren(el("strong", {}, "现在不能自己走"), el("ul", {}, why.map(x => el("li", {}, x))));
+  $("pause").disabled = !s.goal || s.hold.length > 0;
+  const stuck = s.hold.length > 0 || s.mode === "fault";
+  $("resume").disabled = !stuck; $("resume").textContent = s.mode === "fault" ? "我确认安全，恢复" : "继续";
+  if (!$("goal").options.length) $("goal").append(...s.points.map(p => el("option", { value: p.id }, p.kind === "home" ? `${p.name}（回去待命）` : p.name)));
+  urgent(s); feed(s); orders(s); tickets(s);
+  const n = s.tickets.filter(t => t.state === "open").length + s.orders.filter(o => o.state === "confirmed" || o.state === "paid").length;
+  $("n").hidden = !n; $("n").textContent = n;
+  if (document.activeElement !== $("vol")) $("vol").value = s.volume;
+  $("open").checked = s.open; $("quiet").checked = s.quiet; $("ver").textContent = s.kb + (s.demo ? "（示例资料，不能用于真实营业）" : "");
+  let ring = 0;
+  for (const t of s.tickets) if (t.state === "open" && !known.has("t" + t.id)) { known.add("t" + t.id); ring = Math.max(ring, t.urgent ? 4 : 2); }
+  for (const o of s.orders) if (o.state === "confirmed" && !known.has("o" + o.id)) { known.add("o" + o.id); ring = Math.max(ring, 2); }
+  if (ring && started) beep(ring);
+  started = true;
+}
+function urgent(s) {
+  const u = s.tickets.filter(t => t.urgent && t.state === "open");
+  const key = u.map(t => t.id).join();
+  if ($("urgent").dataset.key === key) return;
+  $("urgent").dataset.key = key;
+  $("urgent").replaceChildren(...u.map(t => el("div", { class: "alert" }, `${t.place ? t.place + "：" : ""}${t.detail}`, el("button", { class: "bad gap", style: "width:100%", onclick: e => act("ticket", { tid: t.id, state: "taken" }, "已告诉顾客您马上来", e.target) }, "我马上过去"))));
+}
+function feed(s) {
+  const last = s.talk.length ? s.talk[s.talk.length - 1].id : 0, box = $("feed");
+  if (+box.dataset.last === last) return;
+  const stick = box.scrollTop + box.clientHeight > box.scrollHeight - 40 || !box.dataset.last;
+  box.dataset.last = last;
+  const name = id => (s.points.find(p => p.id === id) || {}).name || id;
+  box.replaceChildren(...s.talk.map(e => {
+    if (e.kind === "heard") return el("div", { class: "say guest" }, e.text);
+    if (e.kind === "said") return el("div", { class: "say robot" }, e.text);
+    const t = { greet: "看到顾客，主动打招呼", ignored: `没有理会：“${e.text}”（${e.why}）`, ticket_open: `已转给店员：${e.detail}`, nav_start: `出发去${name(e.goal)}`, nav_end: e.outcome === "arrived" ? `到达${name(e.goal)}` : `没有走到${name(e.goal)}${e.why ? "：" + e.why : ""}`, manual_on: "遥控接管", fault_on: `停机：${e.text}` }[e.kind];
+    return el("div", { class: "say log" }, t);
+  }));
+  if (!s.talk.length) box.append(el("div", { class: "say log" }, "还没有对话"));
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+function keep(id, data, build, empty) {
+  const key = JSON.stringify(data), box = $(id);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren(...(data.length ? data.map(build) : [el("p", { class: "note" }, empty)]));
+}
+function orders(s) {
+  keep("orders", s.orders, o => el("div", { class: "card" },
+    el("div", { class: "row" }, el("div", {}, el("div", { class: "code" }, o.code), el("div", { class: "note", style: "margin:2px 0 0" }, "取货码")), el("div", { class: "fit", style: "text-align:right" }, el("div", { style: "font-size:22px;font-weight:600" }, `${o.due} 元`), el("span", { class: "tag" }, o.state_name))),
+    el("ul", {}, o.lines.map(x => el("li", {}, `${x.sku} ${x.name} ${x.size} ×${x.qty}`))),
+    o.discount ? el("p", { class: "note" }, `原价合计 ${o.total} 元，已优惠 ${o.discount} 元`) : null,
+    o.state === "confirmed" ? el("div", { class: "row gap" }, el("button", { onclick: e => confirm(`取消取货码 ${o.code} 的订单？`) && act("order", { oid: o.id, state: "cancelled" }, "订单已取消", e.target) }, "取消"), el("button", { class: "main", onclick: e => confirm(`确认已收到 ${o.due} 元？`) && act("order", { oid: o.id, state: "paid" }, "已确认收款", e.target) }, `已收款 ${o.due} 元`))
+      : o.state === "paid" ? el("div", { class: "row gap" }, el("button", { class: "main", onclick: e => confirm(`商品已核对并交给取货码 ${o.code} 的顾客？`) && act("order", { oid: o.id, state: "delivered" }, "已交付", e.target) }, "已核对并交付")) : null), "现在没有订单");
+}
+function tickets(s) {
+  keep("tickets", s.tickets.map(t => ({ ...t, wait: Math.floor((s.now - t.created) / 30) })), t => el("div", { class: "card" },
+    el("div", { class: "row" }, el("strong", {}, t.kind), el("span", { class: "fit tag" + (t.urgent ? " bad" : "") }, `${t.urgent ? "紧急，" : ""}等了 ${ago(s.now - t.created)}`)),
+    el("p", { style: "margin:6px 0 0" }, t.detail), t.place ? el("p", { class: "note" }, `位置：${t.place}`) : null,
+    el("div", { class: "row gap" }, t.state === "open" ? el("button", { onclick: e => act("ticket", { tid: t.id, state: "taken" }, "已接单", e.target) }, "我来处理") : null,
+      el("button", { class: "main", onclick: e => { const r = prompt("处理结果（会写进报告，可不填）", "已处理"); r !== null && act("ticket", { tid: t.id, state: "done", result: r }, "已办结", e.target); } }, "处理好了"))), "现在没有人需要帮助");
+}
+async function goods() {
+  try { items = await api("/api/items"); } catch (e) { return toast(e.message); }
+  list();
+}
+function list() {
+  if (!items) return;
+  const q = $("find").value.trim().toLowerCase(), hit = items.filter(i => !q || `${i.sku}${i.name}${i.category}`.toLowerCase().includes(q));
+  $("items").replaceChildren(...hit.slice(0, 60).map(i => el("div", { class: "card" },
+    el("div", { class: "row" }, el("strong", {}, i.name), el("span", { class: "fit" }, `${i.sale ?? i.price} 元`)), el("p", { class: "note", style: "margin:2px 0 0" }, `${i.sku}，${i.category}${i.spot ? "，" + i.spot : ""}${i.on ? "" : "，已下架"}`),
+    el("div", { class: "sizes" }, Object.entries(i.sizes).map(([z, n]) => el("button", { class: n === 0 ? "zero" : "", onclick: async e => {
+      const v = prompt(`${i.name} ${z}码 现有几件？\n不确定就留空`, n ?? ""); if (v === null) return; if (v !== "" && !/^\d{1,4}$/.test(v)) return toast("请填整数");
+      if (await act("stock", { sku: i.sku, size: z, qty: v }, "库存已更新", e.target)) goods(); } }, `${z}　${n == null ? "未知" : n + " 件"}`))))), ...(hit.length ? [] : [el("p", { class: "note" }, "没有找到")]));
+}
+async function store() {
+  let r; try { r = await api("/api/store"); } catch (_) { return; }
+  drawCheck(r.check);
+  $("history").replaceChildren(...(r.history.length ? [el("p", { class: "note" }, "退回旧版本："), el("div", { class: "sizes" }, r.history.slice(0, 5).map(v => el("button", { onclick: async e => { if (!confirm(`退回到 ${v} 的资料？`)) return; try { const x = await api("/api/rollback", { stamp: v }); toast(x.ok ? "已退回" : x.why); poll(); } catch (err) { toast(err.message); } } }, v)))] : []));
+}
+function drawCheck(c) {
+  if (!c.files.length) return $("check").replaceChildren();
+  const d = c.diff || {};
+  $("check").replaceChildren(el("p", { class: "gap", style: "margin-bottom:0" }, `待启用：${c.files.join("、")}`),
+    c.why ? el("p", { class: "alert" }, c.why) : el("p", { class: "note" }, c.summary),
+    ...Object.entries(d).filter(([, v]) => v.length).map(([k, v]) => el("p", { class: "note" }, `${k} ${v.length} 款：${v.slice(0, 8).join("、")}${v.length > 8 ? "…" : ""}`)),
+    ...(c.issues && c.issues.length ? [el("div", { class: "alert warn" }, `有 ${c.issues.length} 处要留意`, el("ul", {}, c.issues.slice(0, 12).map(x => el("li", {}, x))))] : []),
+    el("div", { class: "row gap" }, el("button", { onclick: async () => { await api("/api/discard", {}); store(); } }, "放弃"), c.ok ? el("button", { class: "main", onclick: async e => { e.target.disabled = true; try { const x = await api("/api/publish", {}); toast(x.ok ? "新资料已启用" : x.why); items = null; store(); poll(); } catch (err) { toast(err.message); e.target.disabled = false; } } }, "启用新资料") : null));
+}
+
+/* ---- 事件 ---- */
+function tab(t) {
+  for (const x of ["live", "todo", "goods", "more"]) $("p-" + x).hidden = x !== t;
+  document.querySelectorAll("nav button").forEach(b => b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  scrollTo(0, 0); location.hash = t;
+  if (t === "goods") goods(); if (t === "more") store();
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => tab(b.dataset.tab));
+$("pause").onclick = e => act("pause", {}, "已让它停下", e.target);
+$("resume").onclick = e => S && S.mode === "fault" ? confirm("确认机器人已扶稳、周围没有人贴近？") && act("resume", {}, "恢复服务", e.target) : act("resume", {}, "继续走", e.target);
+$("stop").onclick = e => act("stop", {}, "已停下，任务取消", e.target);
+$("go").onclick = e => act("go", { point: $("goal").value }, "出发了", e.target);
+const words = (name, done) => async e => { const t = $("words").value.trim(); if (!t) return $("words").focus(); if (await act(name, { text: t }, done, e.target)) $("words").value = ""; };
+$("speak").onclick = words("say", "已经说了"); $("ask").onclick = words("ask", "已经问了");
+$("use").onclick = async e => { if (await act("coupon", { code: $("coupon").value }, "核销成功", e.target)) $("coupon").value = ""; };
+$("find").oninput = list;
+$("open").onchange = e => { if (!e.target.checked && !confirm("结束营业？机器人会停止接待。")) return e.target.checked = true; act("open", { on: e.target.checked }, e.target.checked ? "开始营业" : "已结束营业"); };
+$("quiet").onchange = e => act("quiet", { on: e.target.checked }, e.target.checked ? "不再主动打招呼" : "恢复主动迎宾");
+$("vol").onchange = e => act("volume", { value: +e.target.value }, "音量已调整");
+document.querySelectorAll("[data-do]").forEach(b => b.onclick = () => (b.dataset.do !== "stand" || confirm("机器人周围一米内没有人？")) && act(b.dataset.do, {}, "已执行", b));
+$("keep").onclick = async e => { const t = $("memo").value.trim(); if (t && await act("note", { text: t }, "已记下", e.target)) $("memo").value = ""; };
+$("pick").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  for (const f of e.target.files) { try { drawCheck(await api(`/api/file?name=${encodeURIComponent(f.name)}`, f, true)); } catch (err) { toast(err.message); } }
+  e.target.value = "";
+};
+$("login").onsubmit = async e => {
+  e.preventDefault(); $("wrong").hidden = true;
+  try { me = await api("/api/login", { pin: $("pin").value, name: $("name").value }); $("pin").value = ""; localStorage.name = $("name").value; me.role === "view" ? location.href = "/board" : show(true); }
+  catch (err) { $("wrong").textContent = err.message; $("wrong").hidden = false; }
+};
+function show(ok) { $("login").hidden = ok; $("app").hidden = !ok; if (ok) { tab(location.hash.slice(1) || "live"); poll(); } else { me = null; $("pin").focus(); } }
+async function boot() {
+  $("name").value = localStorage.name || "";
+  try { const r = await fetch("/api/me").then(r => r.json()); $("shop").textContent = r.store; if (r.in) me = r; if (r.in && r.role === "view") return location.href = "/board"; show(r.in); } catch (_) { setTimeout(boot, 1500); }
+}
+boot();
+(async function loop() { if (me) await poll(); setTimeout(loop, document.hidden ? 4000 : 1200); })();
+</script>
+</body>
+</html>

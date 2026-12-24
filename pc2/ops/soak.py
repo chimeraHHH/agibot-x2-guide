@@ -79,8 +79,8 @@ class Customer:
 class Shop:
     """一天的营业：来客、店员、故障。"""
 
-    def __init__(self, seed, calm=False, rate=14.0, db=":memory:", show=None):
-        self.w = World(seed=seed, path=db, show=show)
+    def __init__(self, seed, calm=False, rate=14.0, db=":memory:", show=None, clock=None):
+        self.w = World(seed=seed, path=db, show=show, clock=clock)
         self.rng = random.Random(seed * 7919)
         self.calm, self.rate = calm, rate
         self.problems: list = []
@@ -273,7 +273,7 @@ class Shop:
         if not ok:
             self.fault("故障解除后没有恢复服务", kind=name_full, mode=self.w.sv.mode)
 
-    def day(self, hours):
+    def day(self, hours, close=True):
         w, rng = self.w, self.rng
         w.run(5)
         end = w.clock() + hours * 3600
@@ -296,7 +296,8 @@ class Shop:
             self.visit()
         self.w.body.people.clear()
         self.run(150, lambda: self.w.sv.mode == "idle")
-        self.w.sv.close()
+        if close:
+            self.w.sv.close()
 
 
 def run(seed, hours, calm=False, rate=14.0, db=None):

@@ -158,23 +158,33 @@ def kpi(led, since, until, cost=None) -> dict:
         fee = sum(cost.get(k, 0) for k in ("robot_hour", "staff_hour", "power_hour")) * opened / 3600
         out["unit_cost"] = round(fee / good, 2) if good and fee else None
     out["trips"] = trips
+    last = led.events(("boot",), 0, until, limit=1)
+    out["sim"] = bool(last and last[0].get("version") == "sim")  # 仿真跑出来的账本要标明
     return out
 
 
-def exceptions(led, since, until):
-    """未完成、失败、返工和人工介入明细。赛规要求完整记录，不挑着报。"""
+REMOTE_NAME = {"rc": "遥控器", "vr": "VR 遥控", "app": "手机 App", "linkswarm": "群控"}
+
+
+def exceptions(led, since, until, points=None):
+    """未完成、失败、返工和人工介入明细。赛规要求完整记录，不挑着报。points：点位编号 → 名称。"""
     rows = []
+    place = lambda p: (points or {}).get(p, p)
     names = {"fault_on": "故障", "speech_failed": "播报失败", "voice_silent": "喇叭没有声音", "power_back": "断电或崩溃后恢复", "guide_refused": "无法起步", "back_failed": "没能返回接待点",
              "order_refused": "库存不足未下单", "nav_trouble": "带路重试", "nav_stop_failed": "停车失灵", "child_down": "语音进程中断", "staff_error": "操作失败", "dialog_error": "对话出错", "voice_preempted": "系统告警打断播报", **HAND_NAME}
     for e in led.events(tuple(names), since, until):
         note = e.get("text") or e.get("why") or e.get("detail") or e.get("source") or ""
+        if e["kind"] == "manual_on":
+            note = REMOTE_NAME.get(e.get("source"), e.get("source", ""))
+        if e["kind"] == "staff_go":
+            note = f"去{place(e['goal'])}{'，没有出发：' + e['why'] if e.get('why') else ''}"
         if e["kind"] == "power_back":
             note = f"中断 {e['gap']} 秒，未完成接待 {e['sessions']} 次，保留订单 {e['orders']} 张"
         who = e.get("who", "")
         rows.append({"id": e["id"], "ts": e["ts"], "what": names[e["kind"]], "note": f"{note}{'（' + who + '）' if who else ''}", "session": e["session"]})
     for t in kpi(led, since, until)["trips"]:
         if not t["first"] and t["outcome"] not in ("cancelled", "lost"):
-            rows.append({"id": t["id"], "ts": t["ts"], "what": "带路返工" if t["ok"] else "带路失败", "note": f"去{t['goal']}：{t['name']}，共 {t['attempts']} 次{'，' + t['why'] if t['why'] else ''}", "session": t["session"]})
+            rows.append({"id": t["id"], "ts": t["ts"], "what": "带路返工" if t["ok"] else "带路失败", "note": f"去{place(t['goal'])}：{t['name']}，共 {t['attempts']} 次{'，' + t['why'] if t['why'] else ''}", "session": t["session"]})
     return sorted(rows, key=lambda r: r["ts"])
 
 

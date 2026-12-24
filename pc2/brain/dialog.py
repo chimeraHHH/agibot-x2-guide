@@ -97,6 +97,9 @@ class Dialog:
         if m.has("bump"):
             self.expect = None
             return Reply("非常抱歉！我先停在这里不动。您有没有受伤？我马上叫店员过来。", "bump", "设备问题", mood="sorry").act("halt").act("ticket", kind="紧急", detail=f"机器人碰到人：{m.raw}", place=self.here, urgent=True)
+        if m.has("hazard"):
+            self.expect = None
+            return Reply("谢谢您提醒！请先绕开那里，小心脚下。我马上叫店员来处理，处理好之前我就停在这里不走动。", "hazard", "安全隐患", mood="serious").act("halt", why="现场有安全隐患").act("ticket", kind="安全隐患", detail=m.raw, place=self.here, urgent=True)
         if m.english and not m.yes and not m.no and not m.has("greet", "thanks", "bye"):
             return Reply("Sorry, I only speak Chinese. A staff member is coming to help you.", "ticket", "转人工").act("ticket", kind="转人工", detail=f"外语顾客：{m.raw}", place=self.here)
         if m.has("repeat"):

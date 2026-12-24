@@ -279,6 +279,12 @@ class Service:
         if self._echo(text) and not urgent:
             self.led.event("ignored", self._sid, text=text, why="自己的回声")
             return
+        if tts and conf < 0.75 and not (urgent or named):
+            # 自己正在说话，两个识别器又对不上：没有实在内容就当是没消干净的回声。“好”也不算数，免得误出发
+            r = self.kb.nlu.parse(text)
+            if not (r.intents or r.skus or r.places or r.topics or r.slots):
+                self.led.event("ignored", self._sid, text=text, why="播报时的残音")
+                return
         aside = m.has("aside")  # 同伴之间说话，听懂了也不搭腔
         useful = not m.empty and not aside and (m.intents or m.skus or m.places or m.slots or m.topics or m.yes or m.no or (m.soft and self.dialog.expect))
         if self.quiet and not (named or urgent):

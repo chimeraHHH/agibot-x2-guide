@@ -579,6 +579,19 @@ class Flow(unittest.TestCase):
         w.sv.handle({"type": "mic", "ok": False})
         self.assertTrue(any("麦克风" in t["detail"] for t in w.led.tickets()))
 
+    def test_leftover_echo_while_speaking_is_not_a_customer(self):
+        """自己正在播报，只有一个识别器听出一点没内容的字：不搭腔，更不能当成“好”就出发。"""
+        w = self.world()
+        self.visit(w, "带我去鞋区")
+        n = len(w.events("answer"))
+        for texts in (["哦的真的", ""], ["嗯", ""], ["", "好的"]):
+            w.sv.handle({"type": "heard", "texts": texts, "play": True, "near": True})
+        w.run(3)
+        self.assertEqual(len(w.events("answer")), n)
+        self.assertFalse(w.sv.mover.active or w.sv.gate)
+        w.sv.handle({"type": "heard", "texts": ["好的", "好的"], "play": True, "near": True})
+        self.assertTrue(w.run(20, until=lambda: w.sv.mover.active), "两个识别器都听到“好的”，就该出发")
+
     def test_device_ticket_closes_itself_once_fixed(self):
         """机器人自己好了，就不用再喊店员，也不算店员接单。"""
         w = self.world()

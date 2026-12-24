@@ -43,7 +43,9 @@ class Mock:
         self.M, self.S, self.node, self.rclpy = msg, srv, node, rclpy
         self.Marker, self.MarkerArray, self.PointCloud2, self.PointField, self.Odometry = Marker, MarkerArray, PointCloud2, PointField, Odometry
         home = next(p for p in site["points"].values() if p.get("kind") == "home")
+        self.grid = {"res": 20.0, "u0": 60.0, "v0": 120.0, "w": 320, "h": 240, **{k: v for k, v in site.get("map", {}).items() if k in ("res", "u0", "v0", "w", "h")}}
         self.map_id = int(site.get("map", {}).get("id") or 7)
+        self.maps, self.mapping, self.slam_log, self.last_guess = {site.get("map", {}).get("name", "demo_store"): (self.map_id, 0.0)}, False, [], None
         self.body = Body(Wall(), home["x"], home["y"], home["yaw"], rng=random.Random(seed))
         self.sources = {"rc", "vr", "app", "interaction", "pnc"}
         self.last_source, self.touch = "", False
@@ -63,6 +65,8 @@ class Mock:
         self.p_mc = pub(msg.McCommonState, "/aima/mc/common/state", q(be, tl, 1))
         self.p_sig = pub(msg.PostProcSigArray, "/aima/hds/post_proc/signal", q(be, tl, 1))
         self.p_touch = pub(msg.TouchState, "/aima/hal/sensor/touch_head", q(rel, tl, 1))
+        self.p_sys = pub(msg.SmSystemState, "/aima/sm/system_state", q(be, tl, 1))
+        self.system, self.system_to = "Business", None  # 当前系统模式；(目标模式, 完成时间)
         self.p_mark = pub(MarkerArray, "/perception/debug/obstacle_polygon", q(rel, vol, 10))
         self.p_cloud = pub(PointCloud2, "/perception/debug/obstacle_semantic", q(rel, vol, 10))
         self.p_state = pub(String, "/x2mock/state", 10)
@@ -78,7 +82,7 @@ class Mock:
         for name, fn in {
             "PlayEmoji": lambda r, a: setattr(a, "success", True), "SetPmuLed": lambda r, a: setattr(a, "status_code", 0), "SetVolume": lambda r, a: setattr(a, "audio_volume", r.audio_volume),
             "SetMcInputSource": self.on_source, "SetMcPresetMotion": self.on_motion, "SetMcAction": self.on_action, "PlayTts": self.on_tts,
-            "RequestAudioFocus": self.on_focus, "AbandonAudioFocus": lambda r, a: None,
+            "GetStoredMapByName": self.on_map, "MigrateSystemState": self.on_system, "RequestAudioFocus": self.on_focus, "AbandonAudioFocus": lambda r, a: None,
         }.items():
             node.create_service(getattr(srv, name), "/aimdk_5Fmsgs/srv/" + name, self._wrap(name, fn), callback_group=many)
         node.create_timer(1 / self.HZ, self.step)
@@ -112,13 +116,40 @@ class Mock:
         self.body.request(int(m.task_request), {"task": int(m.task_id), "x": m.target_pose.pose.position.x, "y": m.target_pose.pose.position.y, "yaw": yaw, "radius": m.target_pose_radius, "speed": m.max_forward_speed, "line": line}, lossy=True)
 
     def on_slam(self, m):
+        self.slam_log.append(m.data)
         if m.data == f"start_relocalization:{self.map_id}":
             self.locating = time.monotonic()
             self.body.slam = 1
+        elif m.data == "start_mapping":
+            self.mapping, self.body.slam = True, 2
+        elif m.data.startswith("stop_mapping:") and self.mapping:
+            self.mapping, self.body.slam = False, 0
+            self.map_id += 1
+            self.maps[m.data.split(":", 1)[1]] = (self.map_id, time.monotonic() + 1.5)  # 保存要一点时间
 
-    def on_pose(self, _):
-        if self.body.slam == 1 and not self.body.faults.lost:
-            self.body.slam = 3
+    def on_pose(self, m):
+        """像素坐标要换算得对，离真实位置 2 米以内才能定位上。"""
+        g, b = self.grid, self.body
+        off = math.hypot((m.position.x - g["u0"]) / g["res"] - b.x, -(m.position.y - g["v0"]) / g["res"] - b.y)
+        self.last_guess = round(off, 2)
+        if b.slam == 1 and not b.faults.lost and off < 2.0:
+            b.slam = 3
+
+    def on_map(self, r, a):
+        mid, ready = self.maps.get(r.map_name, (0, 0))
+        a.code = 0 if mid and time.monotonic() > ready else 1
+        if a.code == 0:
+            g = self.grid
+            a.map_id, a.map_path = mid, ""
+            a.map_info.resolution, a.map_info.width, a.map_info.height = 1 / g["res"], int(g["w"]), int(g["h"])
+            a.map_info.origin.position.x, a.map_info.origin.position.y = -g["u0"] / g["res"], -(g["h"] - g["v0"]) / g["res"]
+            w, h = int(g["w"]), int(g["h"])
+            a.data = [100 if x in (0, w - 1) or y in (0, h - 1) else 0 for y in range(h) for x in range(w)]
+
+    def on_system(self, r, a):
+        """异步切换：先答应，过一会儿才完成。"""
+        a.header.status.value = 1
+        self.system_to = (r.state, time.monotonic() + 1.5)
 
     def on_source(self, r, a):
         name, act = r.input_source.name, r.action.value
@@ -160,6 +191,8 @@ class Mock:
         for k in ("battery", "charging", "mode", "slam"):
             if k in c:
                 setattr(b, k, c[k])
+        if "pose" in c:
+            b.x, b.y, b.yaw = c["pose"]
         if "touch" in c:
             self.touch = time.monotonic() + 0.4
         if "drop_service" in c:
@@ -228,11 +261,16 @@ class Mock:
             self._perceive(stamp)
         if self.n % self.HZ == 0:
             s = M.TaskMasterState()
-            s.main_state, s.slam_state, s.loc_map_id, s.loc_map_name = 5 if b.busy else 0, b.slam, self.map_id if b.slam == 3 else 0, "mock"
+            s.main_state, s.slam_state, s.loc_map_id, s.loc_map_name = 5 if b.busy else 0, b.slam, self.map_id if b.slam == 3 else 0, next((n for n, v in self.maps.items() if v[0] == self.map_id), "") if b.slam == 3 else ""
             self.p_task.publish(s)
             p = M.PmuState()
             p.battery_remaining_capacity_percentage, p.battery_current = int(b.battery), 2.0 if b.charging else -4.0
             self.p_pmu.publish(p)
+            if self.system_to and now > self.system_to[1]:
+                self.system, self.system_to = self.system_to[0].replace("Ready", "Business"), None
+            y = M.SmSystemState()
+            y.cur_state, y.cur_status.value = self.system, 2 if self.system_to else 1
+            self.p_sys.publish(y)
             from std_msgs.msg import String
 
             self.p_state.publish(String(data=json.dumps({"x": round(b.x, 2), "y": round(b.y, 2), "status": b.status, "walked": round(b.walked, 2), "audio": self.audio["bytes"], "calls": self.calls[-12:], "log": b.log[-6:]}, ensure_ascii=False)))

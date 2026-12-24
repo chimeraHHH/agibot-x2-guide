@@ -4,35 +4,13 @@ python3 -m pc2_tests.score [语料文件] [--all]
 """
 
 import json
-import random
-import re
 import sys
 from pathlib import Path
 
 from pc2 import kb
-from pc2.brain.dialog import Dialog
+from pc2.brain.judge import check, rows
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def rows(path):
-    for n, line in enumerate(Path(path).read_text(encoding="utf8").splitlines(), 1):
-        if line.strip() and not line.startswith("#"):
-            c = line.split("\t") + ["", "", ""]
-            yield n, c[0], c[1], c[2].split("|"), c[3], c[4]
-
-
-def check(k, text, topics, must, never):
-    d = Dialog(k, rng=random.Random(3))
-    r = d.hear(text)
-    why = []
-    if not any(r.topic == t or (t in ("社交", "帮助", "自我介绍", "天气", "互动", "感谢", "致谢") and r.kind == "social") for t in topics):
-        why.append(f"主题={r.topic}")
-    if must and not re.search(must, r.text):
-        why.append(f"缺 {must}")
-    if never and re.search(never, r.text):
-        why.append(f"不该有 {never}")
-    return r, why
 
 
 def main(argv):

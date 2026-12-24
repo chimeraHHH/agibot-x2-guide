@@ -43,10 +43,11 @@ class Line:
 
 
 class Dialog:
-    def __init__(self, kb, stock=None, *, coupon=None, today=None, rng=None, robot="小安", store="本店"):
+    def __init__(self, kb, stock=None, *, coupon=None, today=None, rng=None, robot="小安", store="本店", reach=None):
         self.kb, self.shop = kb, Shop(kb, stock)
         self.coupon = coupon or (lambda promo: "0000")  # 发券回调，返回券码
         self.today = today
+        self.reach = reach or (lambda point: True)  # 现在能不能自己走到这个点位
         self.rng = rng or random.Random()
         self.robot, self.store = robot, store
         self.reset()
@@ -81,6 +82,9 @@ class Dialog:
         m = self.kb.nlu.parse(raw)
         self.turns += 1
         reply = self._route(m)
+        e = self.expect
+        if e and e.get("kind") in ("guide", "tour") and not self.reach(e["point"] if e["kind"] == "guide" else e["stops"][0]):
+            reply = self._stay(reply)
         if reply.kind == "unknown":
             self.misses += 1
         elif reply.kind not in ("repeat",):
@@ -89,6 +93,25 @@ class Dialog:
             self.last = reply
         reply.meaning = m
         return reply
+
+    _OFFER = re.compile(r"[^。！？]*(?:我带您|我可以带您|可以出发|要我带|带您走一圈)[^。！？]*[。！？](?:不想看哪个区可以告诉我。)?")
+
+    def _stay(self, r: Reply) -> Reply:
+        """现在自己走不过去：不承诺带路，把位置说清楚；顾客点名要带路时请店员带。"""
+        e, self.expect = self.expect, None
+        text = self._OFFER.sub("", r.text)
+        if e["kind"] == "tour":
+            r.text = text + "您可以按这个顺序慢慢逛，看中哪件随时问我。"
+            return r
+        p = self.kb.points.get(e["point"], {})
+        name, way = p.get("name", "那里"), p.get("say", "")
+        if way and way not in text:
+            text += f"{name}在{way}。"
+        if r.kind == "propose" or not way:
+            self.expect = {"kind": "staff", "why": f"请带顾客去{name}"}
+            text += "我现在不方便走过去，要请店员带您吗？" if way else "要请店员带您过去吗？"
+        r.text = text or f"{name}在店里，我请店员带您过去更稳妥。"
+        return r
 
     def _route(self, m: Meaning) -> Reply:
         if m.has("emergency"):
@@ -152,6 +175,8 @@ class Dialog:
             r = self._which(m)
             if r:
                 return r
+            if m.ref and not self.offers and not m.has("size"):
+                return self._need_item(m)  # 顾客手里拿着衣服问“这件”，机器人看不到是哪件
         if m.has("size") or "body" in m.slots:
             return self._size_advice(m)
         if m.has("guide"):

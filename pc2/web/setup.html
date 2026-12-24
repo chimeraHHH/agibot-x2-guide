@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+<title>现场调试</title>
+<link rel="stylesheet" href="/base.css">
+<style>
+:root{--robot:#2a78d6;--path:#8a8a86;--trail:#d9480f}
+@media (prefers-color-scheme:dark){:root{--robot:#5b9ef0;--path:#777;--trail:#ff8a5c}}
+#mapbox{position:relative;margin-top:12px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--soft)}
+#map{display:block;width:100%;height:42vh;touch-action:none;cursor:grab}
+#mapbox .tools{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+#mapbox .tools button{min-height:40px;padding:0 12px;font-size:14px}
+#map text{fill:var(--ink);paint-order:stroke;stroke:var(--card);stroke-width:.3em;font-weight:600}
+#map image{image-rendering:pixelated}
+@media (prefers-color-scheme:dark){#map image{filter:invert(.88)}}
+.item{display:flex;align-items:center;gap:10px;min-height:56px;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.item>div{flex:1;min-width:0}
+.item small{display:block;color:var(--sub);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item button{min-height:44px;padding:0 12px;font-size:15px;flex:none}
+.lv{flex:none!important;width:64px;font-size:13px;font-weight:600}
+.lv.bad{color:var(--bad)}.lv.warn{color:var(--warn)}.lv.ok{color:var(--good)}.lv.info{color:var(--sub)}
+.item .fix{white-space:normal;color:var(--ink)}
+.item .full{white-space:normal}
+.line{font-size:26px;line-height:1.35;font-weight:700;margin:6px 0 4px}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:8px 4px;border-top:1px solid var(--line)}
+th{font-weight:400;color:var(--sub);font-size:13px;border-top:0}
+th:first-child,td:first-child{text-align:left}
+.pad{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.bar{height:10px;border-radius:99px;background:var(--soft);position:relative;overflow:hidden;margin-top:6px}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--good)}.bar.low i{background:var(--sub)}
+.bar b{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;justify-content:space-between}
+details summary::after{content:"展开";color:var(--sub);font-size:14px}
+details[open] summary::after{content:"收起"}
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>现场调试</h1>
+  <p class="note" id="shop"></p>
+  <label class="gap" style="display:block">您的称呼<input id="name" autocomplete="nickname" maxlength="8" placeholder="例如：小李"></label>
+  <label class="gap" style="display:block">店员口令<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" required></label>
+  <p class="alert" id="wrong" hidden></p>
+  <button class="main gap" style="width:100%">进入</button>
+</form>
+
+<div id="app" hidden>
+  <header><div class="mode">现场调试<small id="status">连接中</small></div><button id="back" class="fit">店员台</button></header>
+  <main>
+    <div id="lost" class="alert" role="alert" hidden>和机器人断开了，正在重连。需要停车请按机身急停或用遥控器。</div>
+    <div id="open" class="card" hidden>正在营业。先结束营业，才能改场地或让机器人试走。<button class="main gap" style="width:100%" id="shut">结束营业，开始调试</button></div>
+    <div id="note" class="card" role="status" hidden></div>
+    <div id="moving" hidden><button class="bad gap" id="halt" style="width:100%;min-height:64px;font-size:18px;font-weight:600">停下</button><p class="note">这是软件停车。有危险时直接按机身急停。</p></div>
+
+    <div id="mapbox" hidden><svg id="map" role="img" aria-label="店内地图"></svg><div class="tools"><button id="fit">全图</button><button id="here">机器人</button></div></div>
+    <div id="pad" class="pad" hidden><button data-drive="0,0.17">左转</button><button data-drive="0.1,0">前进</button><button data-drive="-0.1,0">后退</button><button data-drive="0,-0.17">右转</button></div>
+
+    <section id="p-check"><h2>体检</h2><div id="rows"><p class="note">正在检查</p></div><div class="row gap"><button id="again">重新检查</button><button id="begin" class="main">开始营业</button></div></section>
+
+    <section id="p-map" hidden>
+      <h2>机器人现在在哪</h2>
+      <div class="card">
+        <div id="doubt" hidden><p class="alert" style="margin:0" id="doubt-text"></p><button class="main gap" style="width:100%" id="placed">核对过了，位置正确</button></div>
+        <div class="row"><select id="spot" aria-label="机器人现在站的点位"></select><button id="locate" class="fit">重新定位</button></div>
+        <p class="note">选它实际站着的点位，朝向要和标点时一样。刚建好图还没标点时，请让它站在建图起点。</p>
+        <button id="probe" class="gap" style="width:100%">定位自检</button>
+        <p class="note">把机器人转到和建图起点相差约 90 度，站稳再点。检查它在别的朝向也能找到自己。</p>
+      </div>
+      <h2>建图</h2>
+      <div class="card">
+        <p style="margin:0">让机器人站在<b>平时迎宾的位置、面向顾客来的方向</b>，再开始建图。</p>
+        <p class="note">用遥控器慢慢走：先沿墙一圈，再把每条通道来回走一趟，最后回到起点。店里尽量别有人走动。</p>
+        <button id="m-start" class="gap" style="width:100%">开始建图</button>
+        <div class="row gap"><input id="m-name" maxlength="32" aria-label="地图名" placeholder="地图名，字母或数字"><button id="m-save" class="fit main">保存地图</button></div>
+      </div>
+      <h2>用机器人里已有的地图</h2>
+      <div class="card"><p style="margin:0" id="m-now"></p>
+        <div class="row gap"><input id="m-old" maxlength="64" aria-label="已有地图名" placeholder="和机器人 App 里的名字一致"><button id="m-use" class="fit">用这张地图</button></div>
+        <p class="note">在 App 里改过虚拟墙后，也要在这里再点一次。</p></div>
+    </section>
+
+    <section id="p-points" hidden>
+      <h2>走线</h2>
+      <div class="card"><p style="margin:0">遥控机器人沿平时要走的通道，从一个点位走到下一个。停稳后点那个点位的“标在这里”，走过的路会自动连上。</p>
+        <button id="trail" class="gap" style="width:100%">开始记录路线</button></div>
+      <h2>点位</h2>
+      <div class="card" id="points"></div>
+      <div class="row gap"><input id="p-new" maxlength="12" aria-label="新点位名称" placeholder="新点位名称"><button id="p-add" class="fit">标成新点位</button></div>
+      <button id="p-way" class="gap" style="width:100%">标一个途经点</button>
+      <p class="note">通道拐角和分岔处标途经点，走线更顺。</p>
+      <h2>路线</h2>
+      <details class="card"><summary id="paths-n"></summary><div id="paths"></div></details>
+      <div class="row gap"><select id="l-a" aria-label="起点"></select><select id="l-b" aria-label="终点"></select><button id="l-add" class="fit">直连</button></div>
+      <h2>检查结果</h2>
+      <div class="card" id="audit"></div>
+      <button id="undo" class="gap" style="width:100%">撤销上一步</button>
+    </section>
+
+    <section id="p-walk" hidden>
+      <h2>走一趟</h2>
+      <div class="row"><select id="w-goal" aria-label="目的地"></select><button id="w-go" class="fit main">走过去</button></div>
+      <div class="row gap"><select id="w-n" aria-label="遍数"><option value="1">每个点位走 1 遍</option><option value="3">每个点位走 3 遍</option><option value="5">每个点位走 5 遍</option><option value="10">每个点位走 10 遍</option></select><button id="w-all" class="fit">全部走一遍</button></div>
+      <p class="note">安全员拿好遥控器跟在旁边。每走完一趟会自动记录用时和偏差。</p>
+      <div id="judge"></div>
+      <h2>验收表</h2>
+      <div class="card" style="overflow-x:auto"><table id="sum"></table></div>
+      <h2>最近几趟</h2>
+      <div class="card" id="walks"></div>
+    </section>
+
+    <section id="p-ear" hidden>
+      <h2>听力测试</h2>
+      <div class="card" id="exam"></div>
+      <h2>收音门槛</h2>
+      <div class="card">
+        <label class="switch">显示听到的话<input type="checkbox" id="listen"></label>
+        <div id="heard"></div>
+        <div class="row gap"><input type="range" id="near" min="3" max="25" step="1" aria-label="收音门槛"><span class="fit" id="near-v"></span></div>
+        <p class="note">说话声比背景声高出门槛才算在跟它说话。站在 1 米处正常说话都能过线、3 米外的闲聊过不了线，就合适。</p>
+      </div>
+      <h2>声音和动作</h2>
+      <div class="row"><input id="words" maxlength="60" aria-label="要说的话" value="欢迎光临，我可以帮您挑衣服，也可以带您去试衣间。"><button id="speak" class="fit">说一句</button></div>
+      <div class="sizes" id="acts" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"></div>
+      <p class="note" id="acted"></p>
+    </section>
+  </main>
+  <nav aria-label="主导航"><button data-tab="check">体检</button><button data-tab="map">地图</button><button data-tab="points">点位</button><button data-tab="walk">试走</button><button data-tab="ear">听说</button></nav>
+</div>
+<div id="toast" role="status"></div>
+
+<script src="/base.js"></script>
+<script>
+"use strict";
+let S = null, me = null, tabNow = "check", failing = 0, vb = null, follow = false, png = "", open = "";
+const SVG = "http://www.w3.org/2000/svg";
+const sv = (tag, a = {}, ...kids) => { const n = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); n.append(...kids); return n; };
+
+async function act(op, args = {}, done = "", btn, name = "setup") {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("/api/do", { name, args: name === "setup" ? { op, ...args } : args });
+    toast(r.ok ? done || "好了" : r.why || "没有成功");
+    await poll();
+    return r.ok;
+  } catch (e) { toast(e.message === "Failed to fetch" ? "机器人没有回应，请再试一次" : e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+async function poll() {
+  try { const s = await api("/api/setup"); failing = 0; $("lost").hidden = true; if (s.points) { S = s; draw(s); } }
+  catch (e) { if (me && ++failing >= 2) { $("lost").hidden = false; $("status").textContent = "连接中断"; } }
+}
+/* 内容没变就不重画，免得打断正在输入的人 */
+function keep(id, data, build) {
+  const key = JSON.stringify(data), box = $(id);
+  if (box.dataset.key === key || box.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]),textarea")) return;
+  box.dataset.key = key;
+  box.replaceChildren(...[build(data)].flat().filter(Boolean));
+}
+const name = id => S.points[id]?.name || "途中";
+const marked = p => p.x != null;
+const SLAM = { 3: "已定位", 2: "正在建图", 1: "正在定位", 0: "没有定位", "-1": "定位用的不是本店地图" };
+
+function draw(s) {
+  $("status").textContent = [s.open ? "营业中" : "停业调试", s.probe ? "正在自检定位" : SLAM[s.slam] || "", s.walking && `正在走去${name(s.walking)}`, s.trail && "正在记录路线", s.mode === "manual" && "遥控中"].filter(Boolean).join("，");
+  $("open").hidden = !s.open || tabNow === "check";
+  $("note").hidden = !s.note; $("note").textContent = s.note;
+  $("moving").hidden = !s.walking && !s.queue;
+  $("mapbox").hidden = !["map", "points", "walk"].includes(tabNow);
+  $("pad").hidden = !s.sim || !["map", "points"].includes(tabNow);
+  $("begin").hidden = s.open;
+  if (!$("mapbox").hidden) drawMap(s);
+  ({ map: drawPlace, points: drawPoints, walk: drawWalk, ear: drawEar })[tabNow]?.(s);
+}
+
+/* ---- 地图 ---- */
+const px = (x, y) => { const m = S.map, r = m.res || 20; return [(m.u0 || 0) + x * r, (m.v0 || 0) - y * r]; };
+function whole() {
+  const pts = Object.values(S.points).filter(marked).map(p => px(p.x, p.y));
+  if (S.pose) pts.push(px(S.pose[0], S.pose[1]));
+  if (S.trail) pts.push(...S.trail.line.map(p => px(...p)));
+  let a, b, c, d;
+  if (S.map.w && pts.length < 3) [a, b, c, d] = [0, 0, S.map.w, S.map.h];
+  else { const m = 30, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); [a, b, c, d] = pts.length ? [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m] : [-100, -100, 100, 100]; }
+  shape((a + c) / 2, (b + d) / 2, c - a, d - b);
+}
+function shape(cx, cy, w, h) {
+  const box = $("map").getBoundingClientRect(), r = (box.width || 360) / (box.height || 300);
+  if (w / h < r) w = h * r; else h = w / r;
+  vb = [cx - w / 2, cy - h / 2, w, h];
+}
+function drawMap(s) {
+  if (!vb) whole();
+  if (follow && s.pose) { const [u, v] = px(s.pose[0], s.pose[1]); vb = [u - vb[2] / 2, v - vb[3] / 2, vb[2], vb[3]]; }
+  const svg = $("map"), k = vb[2] / (svg.getBoundingClientRect().width || 360), kids = [];
+  svg.setAttribute("viewBox", vb.join(" "));
+  const want = s.map.id ? `/api/map.png?${s.map.id}` : "";
+  if (want !== png) { png = want; svg.dataset.bad = ""; }
+  if (png && !svg.dataset.bad) { const im = sv("image", { href: png, x: 0, y: 0, width: s.map.w, height: s.map.h, preserveAspectRatio: "none" }); im.addEventListener("error", () => { svg.dataset.bad = "1"; }); kids.push(im); }
+  const line = (pts, a) => sv("polyline", { points: pts.map(p => px(...p).join()).join(" "), fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round", ...a });
+  for (const [a, b, o] of s.paths) { const p = s.points[a], q = s.points[b]; if (p && q && marked(p) && marked(q)) kids.push(line([[p.x, p.y], ...(o?.via || []), [q.x, q.y]], { stroke: "var(--path)", "stroke-width": 5 * k, opacity: .7 })); }
+  if (s.trail) kids.push(line(s.trail.line, { stroke: "var(--trail)", "stroke-width": 3 * k, "stroke-dasharray": `${7 * k} ${5 * k}` }));
+  const names = [];
+  for (const [id, p] of Object.entries(s.points)) if (marked(p)) {
+    const [u, v] = px(p.x, p.y), way = p.kind === "way", r = (way ? 4 : 7) * k;
+    if (!way) kids.push(sv("line", { x1: u, y1: v, x2: u + Math.cos(p.yaw) * 16 * k, y2: v - Math.sin(p.yaw) * 16 * k, stroke: "var(--ink)", "stroke-width": 2.5 * k, "stroke-linecap": "round" }));
+    kids.push(sv("circle", { cx: u, cy: v, r, fill: id === s.home ? "var(--ink)" : "var(--card)", stroke: "var(--ink)", "stroke-width": 2 * k }));
+    if (!way) names.push([p.name, u, v]);
+  }
+  if (s.pose) {
+    const [u, v] = px(s.pose[0], s.pose[1]), a = -s.pose[2] * 180 / Math.PI;
+    for (const [x, y] of s.people) { const c = Math.cos(s.pose[2]), d = Math.sin(s.pose[2]), [pu, pv] = px(s.pose[0] + x * c - y * d, s.pose[1] + x * d + y * c); kids.push(sv("circle", { cx: pu, cy: pv, r: 5 * k, fill: "var(--warn)" })); }
+    kids.push(sv("path", { d: "M14 0L-9 9L-4 0L-9 -9Z", transform: `translate(${u} ${v}) rotate(${a}) scale(${k})`, fill: s.slam === 3 ? "var(--robot)" : "var(--sub)", stroke: "var(--card)", "stroke-width": 1.5 }));
+  }
+  svg.replaceChildren(...kids, ...labels(names, k));
+}
+/* 名称依次试上、下、右、左四个位置，躲开已经放好的；都放不下就先不写，放大后再出来 */
+function labels(names, k) {
+  const used = names.map(([, u, v]) => [u - 8 * k, v - 8 * k, u + 8 * k, v + 8 * k]), out = [];
+  for (const [t, u, v] of names) {
+    const w = t.length * 13 * k, h = 15 * k;
+    for (const [x, y] of [[u - w / 2, v - 11 * k], [u - w / 2, v + 11 * k + h], [u + 11 * k, v + h / 3], [u - 11 * k - w, v + h / 3]]) {
+      const box = [x, y - h, x + w, y + 2 * k];
+      if (used.some(o => o[0] < box[2] && o[2] > box[0] && o[1] < box[3] && o[3] > box[1])) continue;
+      used.push(box); out.push(sv("text", { x, y, "font-size": 13 * k }, t)); break;
+    }
+  }
+  return out;
+}
+{ /* 拖动、双指缩放、滚轮 */
+  const at = new Map(), svg = $("map"); let was = null;
+  const read = () => { const p = [...at.values()]; return p.length > 1 ? { x: (p[0][0] + p[1][0]) / 2, y: (p[0][1] + p[1][1]) / 2, d: Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) } : { x: p[0][0], y: p[0][1], d: 0 }; };
+  const zoom = (f, cx, cy) => { const b = svg.getBoundingClientRect(), w = Math.min(4000, Math.max(30, vb[2] * f)), h = w * vb[3] / vb[2], fx = (cx - b.left) / b.width, fy = (cy - b.top) / b.height; vb = [vb[0] + (vb[2] - w) * fx, vb[1] + (vb[3] - h) * fy, w, h]; };
+  svg.onpointerdown = e => { svg.setPointerCapture(e.pointerId); at.set(e.pointerId, [e.clientX, e.clientY]); was = read(); follow = false; };
+  svg.onpointermove = e => { if (!at.has(e.pointerId) || !vb) return; at.set(e.pointerId, [e.clientX, e.clientY]); const now = read(), k = vb[2] / svg.getBoundingClientRect().width; vb[0] -= (now.x - was.x) * k; vb[1] -= (now.y - was.y) * k; if (now.d && was.d) zoom(was.d / now.d, now.x, now.y); was = now; drawMap(S); };
+  svg.onpointerup = svg.onpointercancel = e => { at.delete(e.pointerId); if (at.size) was = read(); };
+  svg.addEventListener("wheel", e => { e.preventDefault(); if (vb) { zoom(e.deltaY > 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); drawMap(S); } }, { passive: false });
+}
+$("fit").onclick = () => { follow = false; whole(); drawMap(S); };
+$("here").onclick = () => { follow = true; if (S.pose) { const [u, v] = px(S.pose[0], S.pose[1]); shape(u, v, 160, 120); } drawMap(S); };
+
+/* ---- 各页 ---- */
+const choose = (id, list, first) => { const box = $(id), key = JSON.stringify(list); if (box.dataset.key === key) return; const v = box.value; box.dataset.key = key; box.replaceChildren(...(first ? [el("option", { value: "" }, first)] : []), ...list.map(([k, t]) => el("option", { value: k }, t))); box.value = list.some(x => x[0] === v) || (first && !v) ? v : first ? "" : list[0]?.[0] || ""; };
+const spots = (all, way) => Object.entries(S.points).filter(([, p]) => (all || marked(p)) && (way || p.kind !== "way")).map(([k, p]) => [k, p.name]);
+
+async function check() {
+  let rows; try { rows = await api("/api/doctor"); } catch (e) { return toast(e.message); }
+  const LV = { bad: "要处理", warn: "留意", ok: "正常", info: "说明" }, parts = [...new Set(rows.map(r => r.part))], bad = rows.filter(r => r.level === "bad").length;
+  $("begin").dataset.bad = bad;
+  $("rows").replaceChildren(el("p", { class: bad ? "alert" : "note" }, bad ? `有 ${bad} 项要先处理` : "没有必须处理的问题"), ...parts.flatMap(part => {
+    const mine = rows.filter(r => r.part === part), todo = mine.filter(r => r.level !== "ok"), fine = mine.filter(r => r.level === "ok");
+    const row = r => el("div", { class: "item" }, el("span", { class: "lv " + r.level }, LV[r.level]), el("div", {}, r.name, el("small", { class: "full" }, r.text), r.fix && r.level !== "ok" ? el("small", { class: "fix" }, r.fix) : null));
+    return [el("h2", {}, part), el("div", { class: "card" }, ...todo.map(row), fine.length ? el("details", {}, el("summary", {}, `${fine.length} 项正常`), ...fine.map(row)) : null)];
+  }));
+}
+function drawPlace(s) {
+  choose("spot", spots(), s.map.id ? "在建图起点，或不确定" : "还没有地图");
+  $("doubt").hidden = !s.doubt; $("doubt-text").textContent = s.doubt;
+  $("m-now").textContent = s.saving ? `正在保存或读取“${s.saving}”` : s.map.id ? `现在用的是“${s.map.name}”（编号 ${s.map.id}${s.map.walls != null ? `，虚拟墙 ${s.map.walls} 道` : ""}）` : "还没有选定地图";
+  if (s.map_name && s.map_name !== s.map.name) { $("m-old").placeholder = s.map_name; $("m-now").textContent += `。机器人当前定位在“${s.map_name}”，直接点“用这张地图”就行`; }
+  $("m-start").disabled = s.mapping || !!s.saving; $("m-start").textContent = s.mapping ? "正在建图，走完后在下面保存" : "开始建图";
+  $("m-save").disabled = !s.mapping;
+}
+function drawPoints(s) {
+  $("trail").textContent = s.trail ? "停止记录路线" : "开始记录路线"; $("trail").className = "gap" + (s.trail ? " bad" : "");
+  keep("points", [s.points, s.at, open], () => Object.entries(s.points).sort(([, a], [, b]) => (a.kind === "way") - (b.kind === "way")).map(([id, p]) => el("div", {},
+    el("div", { class: "item" }, el("div", { onclick: () => { open = open === id ? "" : id; document.activeElement?.blur(); $("points").dataset.key = ""; drawPoints(S); }, style: "cursor:pointer" }, p.name, el("small", {}, [marked(p) ? "已标" : "还没标", id === s.at ? "机器人在这里" : "", p.private ? "到了会回避" : "", p.say].filter(Boolean).join("，"))),
+      el("button", { class: marked(p) ? "" : "main", onclick: e => (!marked(p) || confirm(`把“${p.name}”改到机器人现在的位置？`)) && act("mark", { id }, `已标好${p.name}`, e.target) }, marked(p) ? "重新标" : "标在这里")),
+    open === id ? form(id, p) : null)));
+  keep("paths", [s.paths, Object.values(s.points).map(p => p.name)], () => s.paths.length ? s.paths.map(([a, b, o]) => el("div", { class: "item" }, el("div", {}, `${name(a)} 到 ${name(b)}`, el("small", {}, o?.via?.length ? `中间 ${o.via.length} 个拐点` : "直线")), el("button", { onclick: e => confirm("删掉这条路线？") && act("unlink", { a, b }, "已删掉", e.target) }, "删掉"))) : el("p", { class: "note", style: "margin:0" }, "还没有路线，机器人不会自己走"));
+  $("paths-n").textContent = `已连 ${s.paths.length} 段`;
+  keep("audit", s.audit, () => s.audit.length ? s.audit.map(([lv, t]) => el("div", { class: "item" }, el("span", { class: "lv " + lv }, lv === "bad" ? "要处理" : "留意"), el("div", {}, t))) : el("p", { style: "margin:0" }, "所有点位都能从接待点走到"));
+  choose("l-a", spots(false, true)); choose("l-b", spots(false, true));
+  $("undo").disabled = !s.undo;
+}
+function form(id, p) {
+  const f = { name: el("input", { value: p.name, maxlength: 12 }), aliases: el("input", { value: (p.aliases || []).join("，") }), say: el("input", { value: p.say || "", maxlength: 40, placeholder: "例如：进门左手边，鞋台旁" }), private: el("input", { type: "checkbox", ...(p.private ? { checked: true } : {}) }) };
+  const box = (t, n) => el("label", { class: "gap", style: "display:block" }, el("span", { class: "note" }, t), n);
+  return el("div", { style: "padding:0 0 14px" }, box("名称", f.name), box("顾客还会怎么叫它，用逗号分开", f.aliases), box("怎么走（机器人走不了时照着念）", f.say), el("label", { class: "switch" }, "试衣间这类地方：到了就安静等候，不催促", f.private),
+    el("div", { class: "row gap" }, el("button", { onclick: async e => { if (confirm(id.match(/^p\d+$/) ? `删除“${p.name}”？` : `清掉“${p.name}”的坐标？`)) await act("drop", { id }, "已清掉", e.target); } }, id.match(/^p\d+$/) ? "删除" : "清掉坐标"),
+      el("button", { class: "main", onclick: async e => { document.activeElement?.blur(); if (await act("point", { id, name: f.name.value, aliases: f.aliases.value, say: f.say.value, private: f.private.checked }, "已保存", e.target)) { open = ""; $("points").dataset.key = ""; drawPoints(S); } } }, "保存")));
+}
+function drawWalk(s) {
+  choose("w-goal", spots());
+  const last = [...s.walks].reverse().find(w => w.judge == null);
+  keep("judge", [last, s.walking], () => last && !s.walking ? el("div", { class: "card" }, el("b", {}, `${name(last.goal)}：${last.ok ? "走到了" : "没走到"}`), el("p", { class: "note", style: "margin:4px 0 0" }, last.ok ? `用时 ${last.seconds} 秒，走了 ${last.meters} 米，定位显示偏差 ${last.error} 米、朝向差 ${last.turn} 度` : last.why),
+    el("div", { class: "row gap" }, el("input", { id: "cm", inputmode: "numeric", placeholder: "量一下实际偏差，厘米", "aria-label": "实际偏差厘米" })), el("div", { class: "row gap" }, el("button", { class: "bad", onclick: e => act("judge", { ok: false, cm: $("cm").value }, "已记为不合格", e.target) }, "不合格"), el("button", { class: "main", onclick: e => act("judge", { ok: true, cm: $("cm").value }, "已记为合格", e.target) }, "合格"))) : null);
+  const rows = Object.entries(s.sum);
+  keep("sum", rows, () => [el("tr", {}, ["点位", "次数", "走到", "一次走到", "最大偏差"].map(t => el("th", {}, t))), ...(rows.length ? rows.map(([k, v]) => el("tr", {}, [name(k), v.n, v.ok, v.first, v.error == null ? "" : v.error.toFixed(2) + " 米"].map(t => el("td", {}, String(t))))) : [el("tr", {}, el("td", { colspan: 5 }, "还没有试走"))])]);
+  keep("walks", s.walks, () => s.walks.length ? [...s.walks].reverse().map(w => el("div", { class: "item" }, el("span", { class: "lv " + (w.ok ? "ok" : "bad") }, w.ok ? "走到" : "没走到"), el("div", {}, name(w.goal), el("small", {}, w.ok ? `${w.seconds} 秒，偏差 ${w.error} 米${w.attempts > 1 ? `，试了 ${w.attempts} 次` : ""}${w.blocks ? `，遇障 ${w.blocks} 次` : ""}` : w.why)), w.judge == null ? null : el("span", { class: "tag " + (w.judge ? "good" : "bad"), style: "flex:none" }, (w.judge ? "合格" : "不合格") + (w.cm != null ? ` ${w.cm} 厘米` : "")))) : el("p", { class: "note", style: "margin:0" }, "还没有试走"));
+}
+const ACTS = [["wave", "挥手"], ["shake", "握手"], ["raise", "举手"], ["clap", "鼓掌"], ["bye", "再见"], ["heart", "比心"], ["show", "指引"], ["bow", "鞠躬"]];
+$("acts").append(...ACTS.map(([k, t]) => el("button", { onclick: e => act("gesture", { name: k }, "已发给机器人，看它有没有动", e.target) }, t)));
+function drawEar(s) {
+  const x = s.exam;
+  keep("exam", x, () => x ? [el("p", { class: "note", style: "margin:0" }, x.i < x.n ? `第 ${x.i + 1} 题，共 ${x.n} 题，${x.group}。站在正面 1 米处，照平时说话念：` : "全部念完了"), x.i < x.n ? el("div", { class: "line" }, x.say) : null,
+      x.last ? el("p", { class: "note" }, `${x.last.ok ? "听懂了" : "没听懂"}，听成“${x.last.heard}”${x.last.snr != null ? `，比背景声高 ${x.last.snr} 分贝` : ""}`) : null, el("p", {}, x.text),
+      el("div", { class: "row" }, x.i < x.n ? el("button", { onclick: e => act("exam", { action: "skip" }, "跳过", e.target) }, "没听懂，跳过") : null, el("button", { class: x.i < x.n ? "" : "main", onclick: e => act("exam", { action: "stop" }, "已结束", e.target) }, "结束测试"))]
+    : [el("p", { style: "margin:0" }, "请会说武汉话的队员照着念，机器人当场判断听没听懂，结果进测试报告。"), el("div", { class: "row gap" }, el("input", { id: "who", maxlength: 12, placeholder: "谁来念", "aria-label": "谁来念" })),
+      el("div", { class: "row gap" }, el("button", { onclick: e => act("exam", { action: "start", group: "普通话", speaker: $("who").value }, "开始", e.target) }, "测普通话"), el("button", { class: "main", onclick: e => act("exam", { action: "start", group: "武汉话", speaker: $("who").value }, "开始", e.target) }, "测武汉话"))]);
+  $("listen").checked = s.listen;
+  keep("heard", [s.heard, s.near_snr], () => [...s.heard].reverse().map(h => el("div", { class: "item" }, el("div", {}, h.text, h.snr == null ? null : el("div", { class: "bar" + (h.near ? "" : " low"), title: `高出背景声 ${h.snr} 分贝` }, el("i", { style: `width:${Math.min(100, Math.max(2, h.snr * 2.5))}%` }), el("b", { style: `left:${s.near_snr * 2.5}%` }))), el("span", { class: "fit tag" + (h.near ? " good" : "") }, h.near ? "会理会" : "当作闲聊"))));
+  if (document.activeElement !== $("near")) $("near").value = s.near_snr;
+  $("near-v").textContent = `${$("near").value} 分贝`;
+  $("acted").textContent = s.acted ? (s.acted.ok ? "机器人执行了动作" : `动作没有执行，返回 ${s.acted.code ?? "无应答"}。让它站稳再试；仍不行多半是固件和 SDK 版本不一致`) : "";
+}
+
+/* ---- 事件 ---- */
+function tab(t) {
+  tabNow = t;
+  for (const x of ["check", "map", "points", "walk", "ear"]) $("p-" + x).hidden = x !== t;
+  document.querySelectorAll("nav button").forEach(b => b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  location.hash = t; vb = null;
+  if (t === "check") check();
+  if (S) draw(S);
+  scrollTo(0, 0);
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => tab(b.dataset.tab));
+$("back").onclick = () => location.href = "/";
+$("shut").onclick = e => act("", { on: false }, "已停业，可以调试了", e.target, "open");
+$("begin").onclick = async e => { if ((+e.target.dataset.bad && !confirm(`还有 ${e.target.dataset.bad} 项没处理，仍要开始营业？`))) return; if (await act("", { on: true }, "开始营业", e.target, "open")) location.href = "/"; };
+$("again").onclick = check;
+$("halt").onclick = e => act("halt", {}, "已停下", e.target);
+$("placed").onclick = e => act("place_ok", {}, "好的", e.target);
+$("locate").onclick = e => act("locate", { point: $("spot").value }, "正在定位，请等几秒", e.target);
+$("probe").onclick = e => act("probe", {}, "开始自检", e.target);
+$("m-start").onclick = e => confirm("机器人已经站在迎宾位置、面向顾客来的方向？") && act("map_start", {}, "开始建图，请用遥控器慢慢走", e.target);
+$("m-save").onclick = e => act("map_save", { name: $("m-name").value.trim() }, "正在保存，请等一会儿", e.target);
+$("m-use").onclick = e => { const n = $("m-old").value.trim() || S.map_name || S.map.name; if (n) act("map_use", { name: n }, "正在读取地图", e.target); else $("m-old").focus(); };
+$("trail").onclick = e => act("trail", { on: !S.trail }, S.trail ? "已停止记录" : "开始记录", e.target);
+$("p-add").onclick = async e => { const n = $("p-new").value.trim(); if (!n) return $("p-new").focus(); if (await act("mark", { name: n }, `已标好${n}`, e.target)) $("p-new").value = ""; };
+$("p-way").onclick = e => act("mark", {}, "已标好途经点", e.target);
+$("l-add").onclick = e => act("link", { a: $("l-a").value, b: $("l-b").value }, "已连上", e.target);
+$("undo").onclick = e => confirm("撤销最近一次改动？") && act("undo", {}, "已撤销", e.target);
+$("w-go").onclick = e => act("walk", { point: $("w-goal").value }, "出发了", e.target);
+$("w-all").onclick = e => confirm("机器人会连续走动。安全员拿好遥控器了吗？") && act("round", { rounds: +$("w-n").value }, "开始", e.target);
+$("listen").onchange = e => act("listen", { on: e.target.checked }, e.target.checked ? "对机器人说句话试试" : "已关闭");
+$("near").oninput = e => { $("near-v").textContent = `${e.target.value} 分贝`; };
+$("near").onchange = e => { act("near", { snr: +e.target.value }, "已保存"); e.target.blur(); };
+$("speak").onclick = e => act("say", { text: $("words").value }, "已经说了", e.target);
+document.querySelectorAll("[data-drive]").forEach(b => { let t; const go = () => { const [a, r] = b.dataset.drive.split(",").map(Number); api("/api/do", { name: "setup", args: { op: "drive", ahead: a, turn: r } }).then(poll, () => {}); }; b.onpointerdown = e => { e.preventDefault(); go(); t = setInterval(go, 180); }; b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearInterval(t); });
+addEventListener("resize", () => { vb = null; if (S) draw(S); });
+login(who => { me = who; tab(["check", "map", "points", "walk", "ear"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "check"); poll(); }, () => { me = null; });
+(async function loop() { if (me) await poll(); setTimeout(loop, document.hidden ? 4000 : 700); })();
+</script>
+</body>
+</html>

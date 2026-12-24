@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..robot.sim import SimClock
 from ..web.server import Web
+from .setup import Setup, save_site
 from .soak import Shop
 
 
@@ -25,6 +26,8 @@ def build(home, hours=5.9, seed=5, now=None):
     shop.day(hours, close=False)
     clock.advance(max(0.0, (now or time.time()) - clock.wall()))
     shutil.copytree(shop.w.kb.source, home / "store", dirs_exist_ok=True)
+    save_site(home / "site.json", shop.w.site)
+    Setup(shop.w.sv, home)
     return shop.w
 
 

@@ -1,0 +1,25 @@
+{
+  "说明": "现场标定后自动更新。点位没有坐标时只能口头指引，坐标在手机“现场调试”里标，不要手填",
+  "store": {"name": "ANNA ABIGAL", "say_name": "ANNA ABIGAL", "mall": "武昌万象城", "robot_name": "小安", "open": "10:00", "close": "22:00"},
+  "map": {},
+  "points": {
+    "home": {"name": "接待点", "aliases": ["门口接待点", "起点"], "kind": "home", "say": "店门口"},
+    "door": {"name": "店门口", "aliases": ["门口", "大门", "入口", "出口", "出店"], "kind": "exit", "say": "进门的地方"},
+    "coat": {"name": "外套区", "aliases": ["大衣区", "外衣区", "羽绒服区"], "say": ""},
+    "dress": {"name": "裙装区", "aliases": ["裙子区", "连衣裙区"], "say": ""},
+    "knit": {"name": "针织区", "aliases": ["毛衣区", "针织衫区"], "say": ""},
+    "shoes": {"name": "鞋区", "aliases": ["鞋包区", "鞋子区", "鞋台", "鞋架", "鞋柜"], "say": ""},
+    "bags": {"name": "包包陈列格", "aliases": ["包包区", "包区", "包柜"], "say": ""},
+    "jewelry": {"name": "配饰柜", "aliases": ["饰品柜", "饰品区", "配饰区", "首饰柜", "玻璃柜"], "say": ""},
+    "rest": {"name": "休息区", "aliases": ["沙发", "坐的地方", "坐一下", "休息的地方", "歇脚", "歇一下"], "say": ""},
+    "fitting": {"name": "试衣间", "aliases": ["试衣区", "更衣室", "换衣服的地方", "试衣服的地方", "试穿的地方"], "say": "", "private": true},
+    "cashier": {"name": "收银台", "aliases": ["付款的地方", "结账的地方", "前台", "买单的地方", "收银"], "say": ""}
+  },
+  "paths": [],
+  "nav": {"enabled": true, "speed": 0.4},
+  "speech": {"near_snr": 9.0, "end_s": 0.6, "speed": 1.08, "threads": 3},
+  "voice": {"volume": 70},
+  "robot": {},
+  "say": {},
+  "staff": {"pin": "", "view_pin": "", "call": "店员"}
+}

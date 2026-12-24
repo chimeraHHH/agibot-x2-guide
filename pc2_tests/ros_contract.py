@@ -5,8 +5,10 @@
 
 import json
 import random
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -57,13 +59,15 @@ def main():
     from pc2 import kb as kbmod
     from pc2.flow.service import Service
     from pc2.ledger import Ledger
+    from pc2.ops.setup import Setup
     from pc2.robot.ros import RosRobot
 
     site = json.loads((ROOT / "pc2/demo/site.json").read_text(encoding="utf8"))
     site.setdefault("map", {})["id"] = 7
     site["nav"] = {**site.get("nav", {}), "speed": 0.6, "speed_max": 0.6}
     site["service"] = {"greet_gap": 2, "manual_back_s": 2.0, "fault_clear_s": 1.5}
-    path = Path("/tmp/x2_contract_site.json")
+    home = Path(tempfile.mkdtemp(prefix="x2contract_"))
+    path = home / "mock_site.json"
     path.write_text(json.dumps(site, ensure_ascii=False), encoding="utf8")
     mock = subprocess.Popen([sys.executable, "-m", "pc2.robot.mock", str(path)], cwd=ROOT)
     results, wait_total = [], time.monotonic()
@@ -98,6 +102,7 @@ def main():
         ev = lambda *k: led.events(k)
         check("收到定位、电量、运控、任务状态", run(8, lambda: robot.state.pose and robot.state.battery and robot.state.mode and robot.state.slam == 3), robot.state.seen.keys())
         check("注册自有输入源", run(5, lambda: robot.registered))
+        check("请自带语音助手让出麦克风", run(12, lambda: robot.state.system == "Develop_Audio_ROS"), ev("system_ask")[-1:])
         send(walk_in=True)
         check("看到走近的顾客并主动迎宾", run(8, lambda: ev("greet")), [round(p.distance, 1) for p in robot.state.people])
         check("挥手动作被接受", run(4, lambda: any(e.get("name") == "wave" and e["ok"] for e in ev("gesture"))))
@@ -146,6 +151,21 @@ def main():
         check("每 3 次只应答 1 次时靠重试成功", ok - base[0] == 3, f"{ok - base[0]}/{all_ - base[1]} 最长{slow:.1f}秒")
         send(battery=15, drop_service=0)
         check("低电量报给店员", run(4, lambda: any("电量" in t["detail"] for t in led.tickets())))
+        send(battery=80)
+        setup = Setup(sv, home)
+        sv.staff_open(False)
+        run(1)
+        do = lambda op, **a: sv.staff_setup(op, who="测试", **a)
+        send(pose=[0, 0, 0])
+        do("map_start")
+        run(1.5, lambda: robot.state.slam == 2)
+        got = do("map_save", name="contract_map")
+        check("建图、保存并在新地图里定位", run(25, lambda: sv.site["map"].get("name") == "contract_map" and robot.state.slam == 3 and robot.state.map_id == sv.site["map"]["id"]), (got, sv.site["map"], setup.note))
+        png = home / "map.png"
+        check("取到地图图片", png.exists() and png.read_bytes()[:4] == b"\x89PNG", png.exists() and png.stat().st_size)
+        run(1.5)
+        got = do("mark", id="home")
+        check("在新地图里标点", got["ok"] and abs(sv.site["points"]["home"]["x"] - robot.state.pose.x) < 0.05, got)
         check("账本完整", led.verify()[0], led.verify())
         sv.close()
         robot.close()
@@ -153,6 +173,7 @@ def main():
     finally:
         mock.terminate()
         mock.wait(5)
+        shutil.rmtree(home, ignore_errors=True)
     bad = [n for n, ok in results if not ok]
     print(f"\n{len(results) - len(bad)}/{len(results)} 通过，用时 {time.monotonic() - wait_total:.0f} 秒")
     return 1 if bad else 0

@@ -38,15 +38,22 @@ def _project(x, y, ax, ay, bx, by):
     return math.hypot(x - ax - t * dx, y - ay - t * dy), t
 
 
+def marked(p) -> bool:
+    """这个点位有没有在现场标过坐标。"""
+    return p.get("x") is not None and p.get("y") is not None
+
+
 class Router:
     def __init__(self, points: dict, paths: list, speed: float = 0.4, join: float = 1.8):
-        self.points, self.speed, self.join = points, speed, join
+        self.points, self.speed, self.join = {k: p for k, p in points.items() if marked(p)}, speed, join
         self.edges: dict = {}
-        self.graph: dict = {p: {} for p in points}
+        self.graph: dict = {p: {} for p in self.points}
         for row in paths:
             a, b, opt = row[0], row[1], (row[2] if len(row) > 2 else {})
             if a not in points or b not in points:
                 raise RouteError(f"路线 {a}-{b} 用到了不存在的点位")
+            if a not in self.points or b not in self.points:
+                continue  # 还没标坐标的点位先不参与规划，只能口头指引
             line = [self._xy(a), *[tuple(map(float, v)) for v in opt.get("via", ())], self._xy(b)]
             size = sum(math.dist(p, q) for p, q in zip(line, line[1:]))
             if size < 1e-3:
@@ -72,8 +79,15 @@ class Router:
 
     def at(self, x, y, within=0.8) -> str | None:
         """当前在哪个点位附近。"""
-        name, d = min(((p, math.dist((x, y), self._xy(p))) for p in self.points), key=lambda v: v[1])
+        name, d = min(((p, math.dist((x, y), self._xy(p))) for p in self.points), key=lambda v: v[1], default=(None, 1e9))
         return name if d <= within else None
+
+    def reach(self, x, y, goal) -> bool:
+        try:
+            self.plan(x, y, goal)
+            return True
+        except RouteError:
+            return False
 
     def plan(self, x, y, goal: str, avoid=frozenset()) -> Plan:
         if goal not in self.points:
@@ -130,6 +144,51 @@ def _tail(line, foot):
     """折线上从落脚点到终点的一段。"""
     best = min(range(len(line) - 1), key=lambda i: _project(*foot, *line[i], *line[i + 1])[0])
     return [foot, *line[best + 1 :]]
+
+
+def thin(line, eps=0.08):
+    """把实际走过的密集轨迹简化成折线，偏差不超过 eps 米。"""
+    if len(line) < 3:
+        return list(line)
+    a, b = line[0], line[-1]
+    d, i = max((_project(*p, *a, *b)[0], n) for n, p in enumerate(line[1:-1], 1))
+    if d <= eps:
+        return [a, b]
+    return thin(line[: i + 1], eps)[:-1] + thin(line[i:], eps)
+
+
+def audit(points: dict, paths: list) -> list[tuple[str, str]]:
+    """点位与路线体检：[(级别 bad/warn, 说明)]。"""
+    out, name = [], lambda k: points[k].get("name", k)
+    homes = [k for k, p in points.items() if p.get("kind") == "home"]
+    if len(homes) != 1:
+        return [("bad", "要有且只有一个接待点")]
+    left = [name(k) for k, p in points.items() if not marked(p) and p.get("kind") != "way"]
+    if left:
+        out.append(("bad" if name(homes[0]) in left else "warn", f"还没标坐标，只能口头指引：{'、'.join(left)}"))
+    try:
+        r = Router(points, paths)
+    except RouteError as e:
+        return [*out, ("bad", str(e))]
+    if homes[0] not in r.points:
+        return out
+    x, y = r._xy(homes[0])
+    if r.edges:
+        near = r.nearest(x, y)
+        if near[0] > r.join:
+            out.append(("bad", "接待点不在任何路线上"))
+        cut = [name(k) for k in r.points if k != homes[0] and not r.reach(x, y, k)]
+        if cut:
+            out.append(("bad", f"从接待点走不到：{'、'.join(cut)}"))
+    else:
+        out.append(("bad", "还没有走线，机器人不会自己走"))
+    keys = [k for k in r.points if points[k].get("kind") != "way"]
+    for i, a in enumerate(keys):
+        for b in keys[i + 1 :]:
+            d = math.dist(r._xy(a), r._xy(b))
+            if d < 0.5:
+                out.append(("warn", f"{name(a)}和{name(b)}只隔 {d:.1f} 米，到达后可能分不清"))
+    return out
 
 
 def dense(line, step=0.3):

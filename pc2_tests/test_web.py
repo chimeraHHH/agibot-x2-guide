@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from pc2.ops import report, stats
+from pc2.ops.setup import Setup, save_site
 from pc2.ops.world import DEMO, World
 from pc2.web.server import Web
 
@@ -181,6 +182,33 @@ class WebTest(unittest.TestCase):
         self.s.login()
         self.s.do("note", text="<script>alert(1)</script>")
         self.assertNotIn("<script>alert", self.s.ask("GET", "/api/export?what=report")[1])
+
+
+    def test_setup_page_needs_staff(self):
+        s = self.s
+        for path in ("/setup", "/base.css", "/base.js"):
+            self.assertEqual(s.ask("GET", path)[0], 200)
+        for path in ("/api/setup", "/api/doctor", "/api/map.png"):
+            self.assertEqual(s.ask("GET", path)[0], 401, path)
+        s.login("1111")
+        self.assertEqual(s.ask("GET", "/api/setup")[0], 403)
+        self.assertEqual(s.do("setup", op="map_start")[0], 403)
+
+    def test_setup_over_http(self):
+        s = self.s
+        s.login()
+        self.assertEqual(s.ask("GET", "/api/setup")[0], 404)  # 没装调试工具时说清楚
+        save_site(s.home / "site.json", s.w.site)
+        Setup(s.w.sv, s.home)
+        self.assertTrue(s.until(lambda: s.ask("GET", "/api/setup")[1].get("points")))
+        self.assertFalse(s.do("setup", op="trail", on=True)[1]["ok"])  # 营业中不许动场地
+        self.assertTrue(s.do("open", on=False)[1]["ok"])
+        self.assertTrue(s.do("setup", op="point", id="shoes", aliases="鞋子那边，鞋台")[1]["ok"])
+        self.assertIn("鞋子那边", json.loads((s.home / "site.json").read_text())["points"]["shoes"]["aliases"])
+        self.assertFalse(s.do("setup", op="_store", site={})[1]["ok"])
+        rows = s.ask("GET", "/api/doctor")[1]
+        self.assertTrue(any(r["name"] == "资料" and r["level"] == "bad" for r in rows))  # 示例资料不能真营业
+        self.assertTrue(all({"part", "level", "name", "text", "fix"} <= r.keys() for r in rows))
 
 
 class StatsTest(unittest.TestCase):

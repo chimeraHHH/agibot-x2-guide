@@ -77,6 +77,7 @@ class Body:
     slam: int = 3
     charging: bool = False
     has_rear: bool = True
+    strict: bool = False  # 重定位要求估计位置大致正确
 
     def __post_init__(self):
         self.task = None
@@ -287,12 +288,16 @@ class Body:
 class SimRobot(B.Robot):
     """给编排层用的仿真适配器。"""
 
-    def __init__(self, body: Body):
-        super().__init__()
+    def __init__(self, body: Body, site=None):
+        super().__init__(site)
         self.body = body
+        self.drawing, self.stored = False, {}
+        if self.site.get("map", {}).get("name"):
+            self.stored[self.site["map"]["name"]] = (str(self.site["map"].get("id")), 0.0)
         self.gestures: list = []
         self.faces: list = []
         self.lights: list = []
+        self.maps: list = []
         self._people_t = -1.0
 
     def nav(self, action, task):
@@ -307,10 +312,33 @@ class SimRobot(B.Robot):
     def light(self, name):
         self.lights.append(name)
 
-    def relocalize(self):
+    def relocalize(self, pose=None):
+        """给的估计位置离真实位置太远时定位不上，和真机一样。"""
         b = self.body
-        if not b.faults.lost:
+        g = pose or (0.0, 0.0, 0.0)
+        if not b.faults.lost and (not b.strict or math.hypot(b.x - g[0], b.y - g[1]) < 2.0):
             b.slam = 3
+
+    def mapping(self, on, name=""):
+        """仿真里地图形状不变，只走流程：建图 → 按名字保存 → 过一会儿才查得到。"""
+        b = self.body
+        if on:
+            b.slam, self.drawing = 2, True
+        elif self.drawing:
+            b.slam, self.drawing = 0, False
+            self.stored[name] = (str(9000 + len(self.stored)), b.clock() + 4)
+
+    def fetch_map(self, name):
+        got = self.stored.get(name)
+        ok = bool(got and self.body.clock() >= got[1])
+        grid = {k: self.site.get("map", {}).get(k, d) for k, d in (("res", 20.0), ("u0", 60.0), ("v0", 120.0), ("w", 320), ("h", 240))}
+        self.maps.append({"type": "map", "name": name, "ok": ok, "png": b"", "map": {"id": got[0], "name": name, "walls": 0, "from": "file", **grid} if ok else None})
+
+    def drive(self, ahead, turn):
+        """代替遥控器推着机器人走一小步，练习标点用。"""
+        b = self.body
+        b.yaw = math.atan2(math.sin(b.yaw + turn), math.cos(b.yaw + turn))
+        b.x, b.y = b.x + ahead * math.cos(b.yaw), b.y + ahead * math.sin(b.yaw)
 
     def stand(self):
         if not self.body.faults.fallen:
@@ -322,6 +350,7 @@ class SimRobot(B.Robot):
         s.battery, s.charging, s.mode = round(b.battery), b.charging, "DAMPING_DEFAULT" if f.estop else b.mode
         s.source, s.body = f.remote or ("pnc" if b.speed > 0 else ""), 6 if f.fallen else 1
         s.slam, s.task_state, s.speed = b.slam, 5 if b.busy else 0, b.speed
+        s.map_id, s.map_name = (str(self.site.get("map", {}).get("id", "")), self.site.get("map", {}).get("name", "")) if b.slam == 3 else ("", "")
         if b.slam == 3:
             s.pose = B.Pose(b.x, b.y, b.yaw, now)
         if f.fallen:
@@ -332,7 +361,8 @@ class SimRobot(B.Robot):
             s.health = B.Health("hot", "腿部关节过热", ("131",))
         else:
             s.health = B.Health()
-        events = [{"type": "nav", "task": t, "status": st} for t, st in b.outbox]
+        events = [{"type": "nav", "task": t, "status": st} for t, st in b.outbox] + self.maps
+        self.maps = []
         if b.touched:
             b.touched = False
             events.append({"type": "touch"})

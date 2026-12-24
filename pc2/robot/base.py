@@ -77,7 +77,9 @@ class State:
     body: int = 0  # 6=摔倒（文档值）；2/3=躺倒
     slam: int = 0  # 3=定位中
     map_id: str = ""
+    map_name: str = ""
     task_state: int = 0  # task_master main_state
+    system: str = ""  # 系统模式，例如 Business、Develop_Audio_ROS
     health: Health = field(default_factory=Health)
     people: list = field(default_factory=list)
     people_t: float = -1e9
@@ -90,7 +92,8 @@ class State:
 class Robot:
     """适配层接口。所有方法都不阻塞；结果以事件形式从 poll() 返回。"""
 
-    def __init__(self):
+    def __init__(self, site=None):
+        self.site = site or {}
         self.state = State()
 
     def poll(self) -> list[dict]:
@@ -107,7 +110,14 @@ class Robot:
 
     def volume(self, value: int) -> None: ...
 
-    def relocalize(self) -> None: ...
+    def relocalize(self, pose=None) -> None:
+        """在当前地图里重新找位置。pose 是估计位置 (x, y, 朝向)，不给就用建图起点。"""
+
+    def mapping(self, on: bool, name: str = "") -> None:
+        """开始建图；on=False 时停止并按 name 保存。"""
+
+    def fetch_map(self, name: str) -> None:
+        """按名字取已保存的地图，结果以 {"type": "map"} 事件返回。"""
 
     def stand(self) -> None: ...
 

@@ -151,7 +151,7 @@ class KB:
         self.facilities: dict[str, Fact] = {}
         self.merchants: dict[str, Fact] = {}
         self.promos: dict[str, Promo] = {}
-        self.source, self.demo = source, demo
+        self.source, self.demo, self.raw = source, demo, tables_
         self.loaded = datetime.now().isoformat(timespec="seconds")
         self.points = (site or {}).get("points", {})
         digest = hashlib.sha256(repr(sorted((k, [sorted(r.items()) for r in v]) for k, v in tables_.items())).encode())
@@ -228,8 +228,17 @@ class KB:
     def _ok(r) -> bool:
         return (r.get("已核实") or "否").casefold() in YES
 
+    def _pid(self, text):
+        """货位和带到点位既可以填编号，也可以直接填中文名。"""
+        text = (text or "").strip()
+        if not text or text in self.points:
+            return text
+        want = clean(text)
+        return next((k for k, p in self.points.items() if want in (clean(p["name"]), *map(clean, p.get("aliases", [])))), text)
+
     def _link(self):
         for i in self.items.values():
+            i.spot = self._pid(i.spot)
             if self.points and i.spot not in self.points:
                 self.issues.append(f"商品 {i.sku} 的货位“{i.spot or '空'}”不在点位表里，只能口头指引")
                 i.spot = ""
@@ -241,6 +250,7 @@ class KB:
                 self.issues.append(f"商品 {i.sku} 没有填尺码库存，机器人会说“余量请店员核实”")
         for group in (self.faqs, self.facilities, self.merchants):
             for f in group.values():
+                f.point = self._pid(f.point)
                 if f.point and self.points and f.point not in self.points:
                     self.issues.append(f"{f.key} 的带到点位“{f.point}”不存在，只能口头指引")
                     f.point = ""
@@ -272,6 +282,10 @@ class KB:
             shop = next((f for f in self.merchants.values() if k in tables.split(f.extra.get("业态", ""))), None)
             out.append((f"商户:{shop.key}" if shop else f"未知:{k}", [w for w in (k, *words.split()) if w not in named]))
         return out
+
+    def with_site(self, site) -> KB:
+        """资料不变，换一套点位。"""
+        return KB(self.raw, site, self.source, self.demo)
 
     # ---- 查询 ----
     def on_sale(self) -> list[Item]:

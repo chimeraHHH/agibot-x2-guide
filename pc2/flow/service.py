@@ -28,7 +28,7 @@ DEFAULT = {
     "first_wait": 8.0, "second_wait": 9.0, "silence_ask": 32.0, "silence_end": 58.0, "left_end": 12.0,
     "ease_factor": 3.0, "fitting_wait": 360.0, "expect_ttl": 45.0, "ticket_call": (30.0, 90.0, 240.0),
     "battery_warn": 25, "battery_rest": 18, "battery_ok": 40, "manual_back_s": 6.0, "fault_clear_s": 5.0,
-    "order_minutes": 40, "back_retry": 3, "tour_wait": 40.0, "lead_delay": 4.0,
+    "order_minutes": 40, "back_retry": 3, "tour_wait": 40.0, "lead_delay": 4.0, "locate_doubt": 1.5,
 }
 FACE = {"idle": "blink", "talk": "smile", "lead": "happy", "back": "blink", "manual": "serious", "fault": "error", "rest": "sleep", "boot": "blink", "closed": "sleep"}
 LIGHT = {"idle": "breathe", "talk": "listen", "lead": "move", "back": "move", "manual": "manual", "fault": "alarm", "rest": "low", "boot": "breathe", "closed": "off"}
@@ -66,9 +66,10 @@ class Service:
         self.wall = wall or getattr(clock, "wall", ledger.wall)
         self.cfg = {**DEFAULT, **site.get("service", {})}
         self.router = Router(site["points"], site["paths"], site.get("nav", {}).get("speed", 0.4))
+        self.setup = None  # 现场调试工具，由主程序装上
         self.mover = Mover(robot, self.router, site.get("nav"), now=clock, say=self._nav_say, log=self._nav_log, stamp=lambda: int(self.wall() * 1000))
         store = site.get("store", {})
-        self.dialog = Dialog(kb, ledger.stock, coupon=self._coupon, today=lambda: datetime.fromtimestamp(self.wall(), CN).date(), rng=self.rng, robot=store.get("robot_name", "小安"), store=store.get("say_name") or store.get("name", "本店"))
+        self.dialog = Dialog(kb, ledger.stock, coupon=self._coupon, today=lambda: datetime.fromtimestamp(self.wall(), CN).date(), rng=self.rng, robot=store.get("robot_name", "小安"), store=store.get("say_name") or store.get("name", "本店"), reach=self._reach)
         self.home = next(k for k, p in site["points"].items() if p.get("kind") == "home")
         self.inbox: queue.Queue = queue.Queue()
         self.mode, self.mode_t = "boot", clock()
@@ -88,6 +89,10 @@ class Service:
         self.noticed: dict = {}
         self.need_ok = False  # 摔倒等情况要店员确认才恢复
         self.locate_t, self.locate_n = -1e9, 0
+        self.guess: tuple | None = None  # 重定位时用的估计位置
+        self.last_pose = None  # 上次运行时最后知道的位置
+        self.doubt = ""  # 定位结果和估计差得远，等店员核对
+        self.mover.bars = self._bars([])
         self.called: dict = {}
         self.battery_told = 0
         self.beat_t = -1e9
@@ -104,6 +109,8 @@ class Service:
     def _recover(self):
         """上次没有正常收尾，说明是断电或崩溃：补记中断，未完成订单继续有效。"""
         last = self.led.get("alive")
+        if last and last.get("map") == self.site.get("map", {}).get("id"):
+            self.last_pose = last.get("pose")  # 换过地图的话，旧坐标没有意义
         if last and not last.get("clean"):
             gap = round(self.wall() - last["ts"], 1)
             open_ = self.led.db.execute("select id from session where ended is null").fetchall()
@@ -124,7 +131,10 @@ class Service:
     # ================= 主循环 =================
     def step(self):
         for ev in [*self.robot.poll(), *self.voice.poll()]:
-            self.handle(ev)
+            if not (self.setup and self.setup.on(ev)):
+                self.handle(ev)
+        if self.setup:
+            self.setup.tick()
         if self.voice.speaking and (not self.spoke or self.spoke[-1][1] != self.voice.text or self.now() - self.spoke[-1][0] > 1):
             self.spoke.append((self.now(), self.voice.text))
         self._drain()
@@ -203,7 +213,9 @@ class Service:
     def _beat(self, clean=False):
         s = self.robot.state
         self.beat_t = self.now()
-        self.led.put("alive", {"ts": self.wall(), "mode": self.mode, "clean": clean})
+        pose = [round(s.pose.x, 3), round(s.pose.y, 3), round(s.pose.yaw, 4)] if s.pose and s.slam == 3 else self.last_pose
+        self.last_pose = pose
+        self.led.put("alive", {"ts": self.wall(), "mode": self.mode, "clean": clean, "pose": pose, "map": self.site.get("map", {}).get("id")})
         self.led.event("beat", mode=self.mode, battery=s.battery, at=self.dialog.here if self.visit else self._here())
 
     # ================= 说话 =================
@@ -443,13 +455,35 @@ class Service:
         if self.mode in ("talk", "lead") and go:
             self._settle(result)
 
+    @property
+    def mobile(self):
+        """接待点和路线都标好了没有。没标好就是原地导购：口头指路，请店员带。"""
+        return bool(self.site.get("nav", {}).get("enabled", True) and self.home in self.router.points and self.router.edges)
+
     def _here(self):
+        if not self.mobile:
+            return self.home
         p = self.robot.state.pose
         return self.router.at(p.x, p.y) if p else None
 
+    def _reach(self, point):
+        """现在能不能自己走到这个点位。"""
+        p = self.robot.state.pose
+        return bool(p and (self.mover.active or not self.mover.blockers()) and self.router.reach(p.x, p.y, point))
+
+    def _bars(self, tickets):
+        out = [] if self.mobile else ["还没有标好路线"]
+        if any(x["kind"] == "安全隐患" for x in tickets):
+            out.append("现场有安全隐患，等店员处理好")
+        if self.doubt:
+            out.append(self.doubt)
+        return out
+
     def _settle(self, why=""):
         """没有顾客了：在接待点就待机，不在就回去。"""
-        if self._here() == self.home or self.mover.bars:
+        if not self.shop_open:
+            self._set("closed", why)
+        elif self._here() == self.home or self.mover.bars:
             self.back_fail = 0
             self._set("idle", why)
         elif self.mover.active:
@@ -656,6 +690,9 @@ class Service:
         """一段路走完了，按真实结果说话。"""
         v, g = self.visit, getattr(self, "lead_info", None) or {}
         ok = job.outcome in ("arrived", "near")
+        if job.purpose == "试走":
+            self.setup.walked(job)
+            return
         if job.purpose == "返回":
             if ok:
                 self.back_fail = 0
@@ -748,7 +785,7 @@ class Service:
                 self.clear_t = t
             elif t - self.clear_t >= c["manual_back_s"]:
                 self.led.event("manual_off", self._sid, seconds=round(t - self.manual_t, 1))
-                self._set("talk" if self.visit else "idle", "人工接管结束")
+                self._set("talk" if self.visit else "idle" if self.shop_open else "closed", "人工接管结束")
                 if self.visit:
                     self._take_up()
                 else:
@@ -774,19 +811,35 @@ class Service:
                 self.clear_t = t
             elif t - self.clear_t >= c["fault_clear_s"]:
                 self._recovered("自动恢复")
-        if s.slam != 3 and self.mode in ("idle", "talk") and not self.mover.active and self.site.get("map", {}).get("auto", True):
+        lost = s.slam != 3 and (self.mode in ("idle", "talk") or (self.mode == "boot" and t - self.mode_t > 3))
+        if lost and not self.mover.active and self.site.get("map", {}).get("id"):
             wait = (0, 15, 40, 90)[min(self.locate_n, 3)]
             if t - self.locate_t > wait and self.locate_n < 6:
                 self.locate_t = t
                 self.locate_n += 1
-                self.led.event("relocalize", times=self.locate_n)
-                self.robot.relocalize()
+                self._locate(self.locate_n)
                 if self.locate_n == 3:
                     self._ticket("设备问题", "机器人找不到自己的位置，请推回接待点并面向店外", "", True)
-        elif s.slam == 3 and self.locate_n:
-            self.led.event("relocalized", times=self.locate_n, seconds=round(t - self.locate_t, 1))
+        elif s.slam == 3 and self.locate_n and not (s.pose and s.pose.t < self.locate_t):  # 等到新的位置再核对
+            p, g = s.pose, self.guess
+            off = round(p.to(g[0], g[1]), 2) if p and g else None
+            self.led.event("relocalized", times=self.locate_n, seconds=round(t - self.locate_t, 1), off=off)
             self.locate_n, self.locate_t = 0, -1e9
+            if off is not None and off > self.cfg["locate_doubt"]:
+                self.doubt = "定位结果和预想差得较远，请店员在手机上核对"
+                self._ticket("设备问题", f"机器人觉得自己在{self._name(self._here())}，和上次的位置差 {off} 米。请核对，对就点“位置正确”，不对就重新定位", self._here() or "", True)
         self._battery(s, c)
+
+    def _locate(self, n):
+        """第一次按上次关机时的位置找，不行再按接待点、建图起点找。"""
+        home = self.site["points"][self.home]
+        tries = [self.last_pose, [home["x"], home["y"], home.get("yaw", 0.0)] if home.get("x") is not None else None, None]
+        tries = [g for i, g in enumerate(tries) if g is None or g not in tries[:i]]
+        if len(tries) > 1 and tries[0] is None:
+            tries = tries[1:]
+        self.guess = tries[(n - 1) % len(tries)]
+        self.led.event("relocalize", times=n, guess=self.guess)
+        self.robot.relocalize(self.guess)
 
     def _battery(self, s, c):
         b = s.battery
@@ -816,7 +869,9 @@ class Service:
     def _recovered(self, how):
         self.led.event("fault_off", self._sid, seconds=round(self.now() - (self.fault_t or self.now()), 1), how=how)
         self.need_ok = False
-        self._set("talk" if self.visit else "idle", how)
+        self._set("talk" if self.visit else "idle" if self.shop_open else "closed", how)
+        if not self.shop_open:
+            return
         if self.visit:
             self._take_up("我恢复好了。" if self.broken else "我恢复好了，继续为您服务。")
         else:
@@ -847,15 +902,14 @@ class Service:
 
     def _hazards(self):
         """地上有水、有碎玻璃这类隐患，店员处理好之前机器人不自己走。"""
-        had = bool(self.mover.bars)
-        self.mover.bars = ["现场有安全隐患，等店员处理好"] if any(x["kind"] == "安全隐患" for x in self.led.tickets()) else []
+        had, self.mover.bars = bool(self.mover.bars), self._bars(self.led.tickets())
         if self.mover.bars and self.mode == "back":
-            self.mover.cancel("现场有安全隐患")
-            self._set("idle", "现场有安全隐患，原地服务")
+            self.mover.cancel(self.mover.bars[0])
+            self._set("idle", f"{self.mover.bars[0]}，原地服务")
         elif had and not self.mover.bars:
             self.led.event("hazard_clear")
             if self.mode == "idle" and not self.visit:
-                self._settle("隐患已处理")
+                self._settle("可以走了")
             elif self.mode == "talk" and self.broken:
                 self._take_up("那边已经处理好了。")
 
@@ -983,10 +1037,42 @@ class Service:
         self.volume = max(20, min(100, int(value)))
         self.robot.volume(self.volume)
 
-    def staff_locate(self, who=""):
-        self.locate_n, self.locate_t = 0, self.now()
-        self.robot.relocalize()
-        self.led.event("relocalize", who=who)
+    def staff_locate(self, who="", point=""):
+        """重新定位。point：机器人现在实际站在哪个点位，朝向要和标点时一致；不填就按上次的位置找。"""
+        p = self.site["points"].get(point, {})
+        if point and p.get("x") is None:
+            return {"ok": False, "why": "这个点位还没标坐标"}
+        if self.mover.active:
+            return {"ok": False, "why": "机器人正在走，请先停下"}
+        self.guess = [p["x"], p["y"], p.get("yaw", 0.0)] if point else self.last_pose
+        self.locate_n, self.locate_t, self.doubt = 1, self.now(), ""
+        self.robot.relocalize(self.guess)
+        self.led.event("relocalize", who=who, point=point, guess=self.guess)
+
+    def staff_place_ok(self, who=""):
+        """店员核对过，机器人显示的位置和实际一致。"""
+        self.doubt = ""
+        self.led.event("staff_place_ok", who=who, at=self._here())
+
+    def staff_site(self, site, who=""):
+        """点位或路线改了，重新载入。对话中的资料一起更新。"""
+        if self.mover.active:
+            return {"ok": False, "why": "机器人正在走，请先停下"}
+        if not any(p.get("kind") == "home" for p in site["points"].values()):
+            return {"ok": False, "why": "要有一个接待点"}
+        router = Router(site["points"], site["paths"], site.get("nav", {}).get("speed", 0.4))
+        self.site = self.robot.site = site
+        self.router = self.mover.router = router
+        self.home = next(k for k, p in site["points"].items() if p.get("kind") == "home")
+        self.kb = self.kb.with_site(site)
+        self.dialog.update_kb(self.kb)
+        self.mover.bars = self._bars(self.led.tickets())
+        self.led.event("site_update", who=who, points=len(router.points), paths=len(router.edges))
+
+    def staff_setup(self, op, who="", **args):
+        if not self.setup:
+            return {"ok": False, "why": "这台机器没有打开调试功能"}
+        return self.setup.do(op, who, **args)
 
     def staff_stand(self, who=""):
         self.robot.stand()
@@ -1038,7 +1124,7 @@ class Service:
             "battery": s.battery, "charging": s.charging, "health": s.health.level, "health_text": s.health.text, "source": s.source,
             "pose": [round(s.pose.x, 2), round(s.pose.y, 2), round(s.pose.yaw, 2)] if s.pose else None, "located": s.slam == 3,
             "at": self._name(self._here()), "goal": self._name(job.goal) if job else "", "hold": list(job.hold) if job else [],
-            "blockers": self.mover.blockers(), "speaking": self.voice.text if self.voice.speaking else "", "volume": self.volume,
+            "blockers": self.mover.blockers(), "doubt": self.doubt, "speaking": self.voice.text if self.voice.speaking else "", "volume": self.volume,
             "visit": {"id": v.sid, "turns": v.turns, "seconds": round(self.now() - v.begun)} if v else None,
             "kb": self.kb.version, "demo": self.kb.demo, "version": self.version,
         }

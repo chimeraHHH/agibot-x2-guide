@@ -6,61 +6,17 @@
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
 <title>店员台</title>
+<link rel="stylesheet" href="/base.css">
 <style>
-:root{color-scheme:light;--bg:#f4f4f3;--card:#fff;--ink:#191919;--sub:#666;--line:#e4e4e2;--soft:#ededeb;--main:#191919;--on-main:#fff;--good:#006c10;--warn:#8a5a00;--bad:#c42b2c;--bad-soft:#fdeceb;--warn-soft:#fdf3dc;--focus:#257de0}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f0f0f;--card:#191919;--ink:#efefef;--sub:#9c9c9c;--line:#2e2e2e;--soft:#262626;--main:#efefef;--on-main:#191919;--good:#5fd070;--warn:#f0b840;--bad:#ff8583;--bad-soft:#3a1b1b;--warn-soft:#33280f;--focus:#6aabf1}}
-*{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
-button,input,select,textarea{font:inherit;color:inherit}
-button{min-height:48px;padding:0 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;touch-action:manipulation}
-button.main{background:var(--main);color:var(--on-main);border-color:var(--main)}
-button.bad{color:var(--bad);border-color:currentColor}
-button:disabled,button.main:disabled{background:var(--soft);border-color:var(--line);color:var(--sub);cursor:default;opacity:.75}
-button:active:not(:disabled){transform:scale(.98)}
-:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-input,select,textarea{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-textarea{min-height:88px;resize:vertical}
-h2{font-size:15px;font-weight:600;color:var(--sub);margin:24px 0 8px}
-header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;gap:12px;align-items:center}
-header .mode{font-weight:600;font-size:18px;flex:1;min-width:0}
-header .mode small{display:block;font-weight:400;font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-header .bat{font-variant-numeric:tabular-nums;font-size:15px}
-main{padding:0 16px;max-width:640px;margin:0 auto}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:12px}
-.row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.row>.fit{flex:none}
-.gap{margin-top:10px}
 .big button{min-height:72px;font-size:18px;font-weight:600}
-.note{color:var(--sub);font-size:14px;margin:8px 0 0}
-.alert{background:var(--bad-soft);color:var(--bad);border-radius:16px;padding:12px 16px;margin-top:12px;font-weight:600}
-.alert.warn{background:var(--warn-soft);color:var(--warn);font-weight:400}
 .code{font-size:32px;font-weight:700;letter-spacing:.12em;line-height:1.1}
-.tag{display:inline-block;font-size:13px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--sub);white-space:nowrap}
-.tag.bad{background:var(--bad-soft);color:var(--bad)}.tag.good{color:var(--good)}
 .feed{max-height:46vh;overflow:auto;margin-top:12px;display:flex;flex-direction:column;gap:8px}
 .say{max-width:86%;padding:8px 12px;border-radius:14px;font-size:15px;overflow-wrap:anywhere}
 .say.robot{background:var(--card);border:1px solid var(--line);align-self:flex-start}.say.guest{background:var(--main);color:var(--on-main);align-self:flex-end}
 .say.log{align-self:center;color:var(--sub);font-size:13px;padding:0;text-align:center}
-nav{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 8px calc(6px + env(safe-area-inset-bottom));z-index:5}
-nav button{flex:1;border:0;background:none;border-radius:10px;font-size:15px;color:var(--sub);min-height:52px;position:relative}
-nav button[aria-current=page]{color:var(--ink);font-weight:700;background:var(--soft)}
 nav b{position:absolute;top:4px;left:calc(50% + 16px);min-width:20px;padding:0 5px;border-radius:99px;background:var(--bad);color:#fff;font-size:12px;line-height:20px;font-weight:600}
 @media (prefers-color-scheme:dark){nav b{color:#191919}}
 .sizes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.sizes button{min-height:44px;padding:0 12px;font-size:15px}.sizes .zero{color:var(--bad)}
-.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px}
-.switch+.switch{border-top:1px solid var(--line)}
-input[type=checkbox]{appearance:none;flex:none;width:52px;height:32px;min-height:0;padding:0;border-radius:99px;background:var(--soft);border:1px solid var(--line);position:relative;cursor:pointer}
-input[type=checkbox]::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:var(--sub);transition:transform .15s}
-input[type=checkbox]:checked{background:var(--main)}input[type=checkbox]:checked::after{transform:translateX(20px);background:var(--on-main)}
-input[type=range]{padding:0;accent-color:var(--main)}
-#toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));max-width:608px;margin:auto;background:var(--main);color:var(--on-main);padding:12px 16px;border-radius:12px;z-index:9;opacity:0;pointer-events:none;transition:opacity .15s}
-#toast.on{opacity:1}
-#login{max-width:360px;margin:18vh auto 0;padding:0 20px}
-#login h1{font-size:24px;margin:0 0 4px}
-[hidden]{display:none!important}
-ul{margin:6px 0 0;padding-left:20px}
-a{color:inherit}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
@@ -105,8 +61,10 @@ a{color:inherit}
         <label class="switch">音量<input type="range" id="vol" min="20" max="100" step="5" style="max-width:55%"></label>
       </div>
       <h2>机器人</h2>
-      <div class="row"><button data-do="stand">站好</button><button data-do="locate">重新定位</button></div>
-      <div class="row gap"><button data-do="finish">结束这次接待</button></div>
+      <div class="row"><button data-do="stand">站好</button><button data-do="finish">结束这次接待</button></div>
+      <div class="row gap"><select id="spot" aria-label="机器人现在站在哪里"></select><button id="locate" class="fit">重新定位</button></div>
+      <p class="note">机器人被搬动过，或者位置不对时用。选它现在实际站的点位，朝向要和标点时一样。</p>
+      <button id="placed" class="gap" style="width:100%" hidden>核对过了，位置正确</button>
       <h2>现场备注</h2>
       <textarea id="memo" maxlength="300" placeholder="人工帮忙、返工或异常的经过，会写进当天报告"></textarea>
       <button id="keep" class="gap" style="width:100%">记下来</button>
@@ -119,36 +77,19 @@ a{color:inherit}
         <div id="check"></div>
         <div id="history"></div>
       </div>
-      <h2>统计</h2>
-      <div class="row"><button onclick="location.href='/board'">打开运营看板</button></div>
+      <h2>其他</h2>
+      <div class="row"><button onclick="location.href='/board'">运营看板</button><button onclick="location.href='/setup'">现场调试</button></div>
     </section>
   </main>
   <nav aria-label="主导航"><button data-tab="live">现场</button><button data-tab="todo">待办<b id="n" hidden></b></button><button data-tab="goods">商品</button><button data-tab="more">更多</button></nav>
 </div>
 <div id="toast" role="status"></div>
 
+<script src="/base.js"></script>
 <script>
 "use strict";
-const $ = id => document.getElementById(id);
-const el = (tag, attrs = {}, ...kids) => {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) k.startsWith("on") ? n.addEventListener(k.slice(2), v) : v === true ? n.setAttribute(k, "") : v !== false && v != null && n.setAttribute(k, v);
-  n.append(...kids.flat().filter(x => x != null));
-  return n;
-};
 let S = null, me = null, items = null, known = new Set(), started = false, failing = 0;
 
-async function api(path, body, raw) {
-  const o = { headers: { "X-Shop": "1" } };
-  if (body !== undefined) Object.assign(o, { method: "POST", body: raw ? body : JSON.stringify(body) });
-  const r = await fetch(path, { ...o, signal: AbortSignal.timeout ? AbortSignal.timeout(raw ? 60000 : 8000) : undefined });
-  const j = await r.json();
-  if (r.status === 401) { show(false); throw Error("请先登录"); }
-  if (!r.ok) throw Error(j.why || "没有成功");
-  return j;
-}
-let timer;
-function toast(t) { $("toast").textContent = t; $("toast").classList.add("on"); clearTimeout(timer); timer = setTimeout(() => $("toast").classList.remove("on"), 2600); }
 async function act(name, args = {}, done = "", btn) {
   if (btn) btn.disabled = true;
   try {
@@ -191,6 +132,8 @@ function draw(s) {
   const stuck = s.hold.length > 0 || s.mode === "fault";
   $("resume").disabled = !stuck; $("resume").textContent = s.mode === "fault" ? "我确认安全，恢复" : "继续";
   if (!$("goal").options.length) $("goal").append(...s.points.map(p => el("option", { value: p.id }, p.kind === "home" ? `${p.name}（回去待命）` : p.name)));
+  if (!$("spot").options.length) $("spot").append(el("option", { value: "" }, "不确定，按上次的位置找"), ...s.points.filter(p => p.marked).map(p => el("option", { value: p.id }, `在${p.name}`)));
+  $("placed").hidden = !s.doubt;
   urgent(s); feed(s); orders(s); tickets(s);
   const n = s.tickets.filter(t => t.state === "open").length + s.orders.filter(o => o.state === "confirmed" || o.state === "paid").length;
   $("n").hidden = !n; $("n").textContent = n;
@@ -293,23 +236,15 @@ $("open").onchange = e => { if (!e.target.checked && !confirm("结束营业？�
 $("quiet").onchange = e => act("quiet", { on: e.target.checked }, e.target.checked ? "不再主动打招呼" : "恢复主动迎宾");
 $("vol").onchange = e => act("volume", { value: +e.target.value }, "音量已调整");
 document.querySelectorAll("[data-do]").forEach(b => b.onclick = () => (b.dataset.do !== "stand" || confirm("机器人周围一米内没有人？")) && act(b.dataset.do, {}, "已执行", b));
+$("locate").onclick = e => act("locate", { point: $("spot").value }, "正在定位，请等几秒", e.target);
+$("placed").onclick = e => act("place_ok", {}, "好的，可以走了", e.target);
 $("keep").onclick = async e => { const t = $("memo").value.trim(); if (t && await act("note", { text: t }, "已记下", e.target)) $("memo").value = ""; };
 $("pick").onclick = () => $("file").click();
 $("file").onchange = async e => {
   for (const f of e.target.files) { try { drawCheck(await api(`/api/file?name=${encodeURIComponent(f.name)}`, f, true)); } catch (err) { toast(err.message); } }
   e.target.value = "";
 };
-$("login").onsubmit = async e => {
-  e.preventDefault(); $("wrong").hidden = true;
-  try { me = await api("/api/login", { pin: $("pin").value, name: $("name").value }); $("pin").value = ""; localStorage.name = $("name").value; me.role === "view" ? location.href = "/board" : show(true); }
-  catch (err) { $("wrong").textContent = err.message; $("wrong").hidden = false; }
-};
-function show(ok) { $("login").hidden = ok; $("app").hidden = !ok; if (ok) { tab(location.hash.slice(1) || "live"); poll(); } else { me = null; $("pin").focus(); } }
-async function boot() {
-  $("name").value = localStorage.name || "";
-  try { const r = await fetch("/api/me").then(r => r.json()); $("shop").textContent = r.store; if (r.in) me = r; if (r.in && r.role === "view") return location.href = "/board"; show(r.in); } catch (_) { setTimeout(boot, 1500); }
-}
-boot();
+login(who => { me = who; tab(location.hash.slice(1) || "live"); poll(); }, () => { me = null; });
 (async function loop() { if (me) await poll(); setTimeout(loop, document.hidden ? 4000 : 1200); })();
 </script>
 </body>

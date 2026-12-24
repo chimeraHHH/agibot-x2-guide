@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 import math
+import os
 import queue
+import re
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 from . import base as B
 from . import people as P
@@ -44,6 +47,49 @@ LIGHT = {
 
 def _yaw(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+
+def read_grid(map_id, base=None):
+    """读 grid_map_info.txt：每米像素数、建图原点像素、图像长宽。读不到返回 None。"""
+    base = Path(base or os.environ.get("X2_MAPS", "/agibot/data/var/MapManagerModule"))
+    try:
+        rows = [[float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", line)] for line in (base / str(map_id) / "grid_map_info.txt").read_text().splitlines() if line.strip()]
+        return {"res": rows[0][-1], "u0": rows[1][-2], "v0": rows[1][-1], "from": "file"}
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def guess_grid(info):
+    """没有权限读地图文件时，用服务返回的栅格原点推算，现场要核对。"""
+    res = round(1 / info.resolution, 3) if 0 < info.resolution < 1 else float(info.resolution or 20)
+    ox, oy = info.origin.position.x, info.origin.position.y
+    return {"res": res, "u0": -ox * res, "v0": oy * res if oy > 0 else info.height + oy * res, "from": "guess"}
+
+
+def read_png(res):
+    """地图图片。读不到图片文件时，用服务返回的栅格现画一张（栅格第一行在图的最下面）。"""
+    try:
+        got = Path(res.map_path).read_bytes()
+        if got[:8] == b"\x89PNG\r\n\x1a\n":
+            return got
+    except OSError:
+        pass
+    w, h = int(res.map_info.width), int(res.map_info.height)
+    if len(res.data) != w * h or not w:
+        return b""
+    shade = bytes(0 if v >= 50 else 254 if v == 0 else 205 for v in range(-128, 128))
+    cells = bytes(shade[int(v) + 128] for v in res.data)
+    return gray_png(w, h, [cells[y * w : (y + 1) * w] for y in range(h - 1, -1, -1)])
+
+
+def gray_png(w, h, rows):
+    import struct
+    import zlib
+
+    def part(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"".join(b"\0" + r for r in rows), 6)) + part(b"IEND", b"")
 
 
 class Caller:
@@ -113,7 +159,7 @@ class Caller:
 
 class RosRobot(B.Robot):
     def __init__(self, site, clock=time.monotonic, node=None):
-        super().__init__()
+        super().__init__(site)
         import rclpy
         from aimdk_msgs import msg, srv
         from geometry_msgs.msg import Pose
@@ -122,9 +168,8 @@ class RosRobot(B.Robot):
         from std_msgs.msg import String
 
         self.rclpy, self.msg, self.srv, self.Pose, self.String = rclpy, msg, srv, Pose, String
-        self.site, self.clock = site, clock
+        self.clock = clock
         self.cfg = site.get("robot", {})
-        self.map = site.get("map", {})
         self.lock = threading.Lock()
         self.events: deque = deque(maxlen=500)
         self.raw: dict = {}  # 名称 → (类型, 原始字节, 时间)
@@ -144,6 +189,7 @@ class RosRobot(B.Robot):
         self._keep("mc", msg.McCommonState, "/aima/mc/common/state", qos(be, vol, 1))
         self.node.create_subscription(msg.PostProcSigArray, "/aima/hds/post_proc/signal", self._on_sig, qos(be, vol, 10))
         self._keep("touch", msg.TouchState, "/aima/hal/sensor/touch_head", qos(be, vol, 1))
+        self._keep("sys", msg.SmSystemState, "/aima/sm/system_state", qos(be, tl, 1))
         try:
             from visualization_msgs.msg import MarkerArray
 
@@ -157,7 +203,8 @@ class RosRobot(B.Robot):
         except ImportError:
             pass
         self.nav_pub = self.node.create_publisher(msg.PncTaskRequest, "/aima/te/pnc_task_request", qos(be, vol, 10))
-        self.slam_pub = self.node.create_publisher(String, "/integrated_command", qos(rel, tl, 10))
+        # 深度只留 1：定位模块重启时会重放历史指令，不能让它收到旧的“开始建图”
+        self.slam_pub = self.node.create_publisher(String, "/integrated_command", qos(rel, tl, 1))
         self.pose_pub = self.node.create_publisher(Pose, "/relocalization_pose", qos(be, vol, 10))
         self.calls = Caller(self.node, self._log)
         self.tracker = P.Tracker()
@@ -172,6 +219,7 @@ class RosRobot(B.Robot):
         self.face_now = self.light_now = None
         self.light_t = -1e9
         self.locating = 0.0
+        self.asked_t, self.asked_n = -1e9, 0
         from rclpy.executors import SingleThreadedExecutor
 
         self.executor = SingleThreadedExecutor()
@@ -233,6 +281,7 @@ class RosRobot(B.Robot):
         self._read_health(s, now)
         self._read_people(s, now)
         self._read_touch(now)
+        self._read_system(s, now)
         self._keep_light(now)
         out = []
         while self.events:
@@ -245,8 +294,8 @@ class RosRobot(B.Robot):
             return
         s.seen["task"] = t
         s.task_state = int(m.main_state)
-        s.map_id = str(m.loc_map_id)
-        want = str(self.map.get("id", "") or "")
+        s.map_id, s.map_name = str(m.loc_map_id), m.loc_map_name
+        want = str(self.site.get("map", {}).get("id", "") or "")
         right = not want or s.map_id == want
         if int(m.slam_state) == 3 and not right and self.state.slam != -1:
             self._log("wrong_map", now=s.map_id, want=want)
@@ -332,6 +381,34 @@ class RosRobot(B.Robot):
             self.events.append({"type": "touch"})
         self.touching = on
 
+    def _read_system(self, s, now):
+        """自带语音助手会和我们抢话。官方做法是切到“交互开发模式（ROS）”，只停它一个；重启机器人后要再切一次。"""
+        m, t = self._fresh("sys", 0.5)
+        if not m:
+            return
+        s.seen["sys"] = t
+        if m.cur_state != s.system:
+            self._log("system_mode", was=s.system, now=m.cur_state)
+            s.system = m.cur_state
+        idle = m.cur_state in ("Ready", "Business") and int(m.cur_status.value) == 1
+        if idle and self.cfg.get("take_voice", True) and self.asked_n < 6 and now - self.asked_t > 25:
+            self.asked_t, self.asked_n = now, self.asked_n + 1
+            self.system("Develop_Audio_ROS")
+        elif m.cur_state == "Develop_Audio_ROS":
+            self.asked_n = 0
+
+    def system(self, state):
+        """切换系统模式。只用官方文档写明的两个：Develop_Audio_ROS（停自带语音助手）和 Ready（恢复原样）。"""
+        def build(r):
+            r.header.header.stamp = self._stamp()
+            r.state = state
+            return r
+
+        def done(res):
+            self._log("system_ask", state=state, ok=res is not None and res.header.status.value == 1, text="" if res is None else res.header.message)
+
+        self.calls.submit("system", self.srv.MigrateSystemState, SRV + "MigrateSystemState", build, done, timeout=5.0, tries=2)
+
     # ---------------- 发 ----------------
     def _stamp(self):
         return self.node.get_clock().now().to_msg()
@@ -344,7 +421,7 @@ class RosRobot(B.Robot):
         m.header.sequence = self.seq
         m.task_type, m.task_request, m.pnc_mode = 2, int(action), 0  # 避障永远开启
         m.task_id = int(task["task"])
-        m.map_id = int(self.state.map_id or self.map.get("id") or 0)
+        m.map_id = int(self.state.map_id or self.site.get("map", {}).get("id") or 0)
         m.target_pose.pose.position.x, m.target_pose.pose.position.y = float(task["x"]), float(task["y"])
         m.target_pose.pose.orientation.z, m.target_pose.pose.orientation.w = math.sin(task["yaw"] / 2), math.cos(task["yaw"] / 2)
         m.target_pose_radius = max(0.25, float(task["radius"]))
@@ -454,25 +531,49 @@ class RosRobot(B.Robot):
 
         self.calls.submit("stand", self.srv.SetMcAction, SRV + "SetMcAction", build, lambda r: self._log("stand", ok=r is not None and r.response.status.value == 1, text="" if r is None else r.response.message))
 
-    def relocalize(self):
-        """发重定位指令，约 1 秒后给初始位姿。初始位姿用像素坐标（官方约定）。"""
-        mid, start = self.map.get("id"), self.map.get("start") or {}
-        if not mid or self.clock() - self.locating < 5:
+    def relocalize(self, pose=None):
+        """发重定位指令，约 1 秒后给初始位姿。初始位姿要用像素坐标（官方约定），这里由米换算。"""
+        g = self.site.get("map", {})
+        if not g.get("id") or self.clock() - self.locating < 5:
             return
         self.locating = self.clock()
-        self.slam_pub.publish(self.String(data=f"start_relocalization:{mid}"))
+        x, y, yaw = pose or (0.0, 0.0, 0.0)
+        u, v = g.get("u0", 0) + x * g.get("res", 20), g.get("v0", 0) - y * g.get("res", 20)
+        yaw *= g.get("yaw_sign", 1)
+        self.slam_pub.publish(self.String(data=f"start_relocalization:{g['id']}"))
+        self._log("relocalize_sent", map=g["id"], u=round(u, 1), v=round(v, 1), yaw=round(yaw, 3))
 
         def later():
             time.sleep(1.0)
             p = self.Pose()
-            p.position.x, p.position.y = float(start.get("u", 0)), float(start.get("v", 0))
-            yaw = float(start.get("yaw", 0.0))
+            p.position.x, p.position.y = float(u), float(v)
             p.orientation.z, p.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
             for _ in range(3):  # BEST_EFFORT，多发两次
                 self.pose_pub.publish(p)
                 time.sleep(0.15)
 
         threading.Thread(target=later, daemon=True).start()
+
+    def mapping(self, on, name=""):
+        self.slam_pub.publish(self.String(data="start_mapping" if on else f"stop_mapping:{name}"))
+
+    def fetch_map(self, name):
+        """取地图编号，并从机器人本地文件读像素原点（换算初始位姿要用）。"""
+        def build(r):
+            r.header.stamp = self._stamp()
+            r.map_name = name
+            return r
+
+        def done(res):
+            ev = {"type": "map", "name": name, "ok": False, "map": None}
+            if res is not None and res.code == 0 and res.map_id:
+                info = res.map_info
+                grid = read_grid(res.map_id) or guess_grid(info)
+                walls = sum(int(r.type) == 2 for r in res.regions)
+                ev.update(ok=True, png=read_png(res), map={"id": str(res.map_id), "name": name, "w": int(info.width), "h": int(info.height), "walls": walls, **grid})
+            self.events.append(ev)
+
+        self.calls.submit("map", self.srv.GetStoredMapByName, SRV + "GetStoredMapByName", build, done, timeout=8.0, tries=2)
 
     def close(self):
         self.running = self.calls.alive = False

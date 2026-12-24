@@ -28,8 +28,8 @@ class World:
         self.rng = random.Random(seed)
         self.clock = clock or SimClock()
         home = next(p for p in self.site["points"].values() if p.get("kind") == "home")
-        self.body = Body(self.clock, home["x"], home["y"], home["yaw"], rng=random.Random(seed + 1))
-        self.robot, self.voice = SimRobot(self.body), SimVoice(self.body)
+        self.body = Body(self.clock, home.get("x", 0.0), home.get("y", 0.0), home.get("yaw", 0.0), rng=random.Random(seed + 1))
+        self.robot, self.voice = SimRobot(self.body, self.site), SimVoice(self.body)
         self.path, self.show = path, show
         self.led = Ledger(path, wall=self.clock.wall, rng=random.Random(seed + 2))
         self.sv = self._service()
@@ -94,7 +94,7 @@ class World:
         b = self.body
         b.task, b.status, b.speed = None, 0, 0.0
         b.outbox.clear()
-        self.robot, self.voice = SimRobot(b), SimVoice(b)
+        self.robot, self.voice = SimRobot(b, self.site), SimVoice(b)
         self.led = Ledger(self.path, wall=self.clock.wall, rng=random.Random(9))
         self.sv = self._service()
 

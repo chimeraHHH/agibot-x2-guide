@@ -24,10 +24,12 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .. import kb as kbmod
 from ..ledger import STATE_NAME, day_start
-from ..ops import report, stats
+from ..ops import doctor, report, stats
 
 HERE = Path(__file__).parent
-STAFF = {"order", "ticket", "pause", "resume", "stop", "go", "quiet", "open", "say", "volume", "locate", "stand", "stock", "coupon", "note", "finish", "ask"}
+STAFF = {"order", "ticket", "pause", "resume", "stop", "go", "quiet", "open", "say", "volume", "locate", "stand", "stock", "coupon", "note", "finish", "ask", "place_ok", "setup"}
+PAGES = {"/": "app.html", "/board": "board.html", "/setup": "setup.html"}
+PARTS = {"/base.css": "text/css; charset=utf-8", "/base.js": "text/javascript; charset=utf-8"}
 SHEETS = {"店方资料.xlsx", "商品.csv", "问答.csv", "设施.csv", "商户.csv", "活动.csv"}
 MAX_BODY = 8 << 20
 
@@ -104,7 +106,7 @@ class Web:
             orders = [o for o in led.orders(since=today - 86400) if o["state"] in ("confirmed", "paid") or (o["created"] >= today and o["updated"] > led.wall() - 1800)]
             talk = led.events(("heard", "said", "ignored", "ticket_open", "nav_start", "nav_end", "manual_on", "fault_on", "greet"), since=led.wall() - 7200, limit=40)
             return {**self.sv.snapshot, "tickets": tickets, "orders": [{**o, "state_name": STATE_NAME[o["state"]]} for o in orders][::-1], "talk": talk,
-                    "points": [{"id": k, "name": p["name"], "kind": p.get("kind", "")} for k, p in self.sv.site["points"].items() if p.get("kind") != "way"], "now": led.wall()}
+                    "points": [{"id": k, "name": p["name"], "kind": p.get("kind", ""), "marked": p.get("x") is not None} for k, p in self.sv.site["points"].items() if p.get("kind") != "way"], "now": led.wall()}
         finally:
             self._done(led)
 
@@ -308,8 +310,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _get(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
-        if u.path in ("/", "/board"):
-            self._send(200, (HERE / ("app.html" if u.path == "/" else "board.html")).read_bytes(), "text/html; charset=utf-8")
+        if u.path in PAGES:
+            self._send(200, (HERE / PAGES[u.path]).read_bytes(), "text/html; charset=utf-8")
+        elif u.path in PARTS:
+            self._send(200, (HERE / u.path[1:]).read_bytes(), PARTS[u.path])
         elif u.path == "/api/me":
             w = self.web.who(self.headers.get("Cookie"))
             self._send(200, {"in": bool(w), "role": w and w["role"], "name": w and w["name"], "store": self.web.sv.site.get("store", {}).get("name", "")})
@@ -334,6 +338,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._need("staff")
             old = sorted((p.name for p in self.web.old.iterdir()), reverse=True) if self.web.old.exists() else []
             self._send(200, {"check": self.web.check(), "history": old[:10], "version": self.web.sv.kb.version, "demo": self.web.sv.kb.demo})
+        elif u.path == "/api/setup":
+            self._need("staff")
+            if not self.web.sv.setup:
+                raise Denied(404, "这台机器没有打开调试功能")
+            self._send(200, self.web.sv.setup.look())
+        elif u.path == "/api/doctor":
+            self._need("staff")
+            self._send(200, doctor.running(self.web.sv, self.web.home))
+        elif u.path == "/api/map.png":
+            self._need("staff")
+            png = self.web.home / "map.png"
+            if not png.exists():
+                raise Denied(404, "没有地图图片")
+            self._send(200, png.read_bytes(), "image/png")
         elif u.path == "/api/export":
             self._need()
             what = q.get("what", "report")

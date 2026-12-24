@@ -2,7 +2,7 @@
   "说明": "示例场地：按店内照片估算的示意平面，坐标虚构，只用于仿真",
   "demo": true,
   "store": {"name": "ANNA ABIGAL", "mall": "武昌万象城", "robot_name": "小安", "open": "10:00", "close": "22:00"},
-  "map": {"id": "demo_map", "name": "demo_store", "start": {"u": 100, "v": 200, "yaw": 0.0}},
+  "map": {"id": "7", "name": "demo_store", "res": 20, "u0": 60, "v0": 120, "w": 320, "h": 240},
   "points": {
     "home": {"name": "接待点", "aliases": ["门口接待点", "起点"], "x": 1.0, "y": 1.3, "yaw": 3.14, "kind": "home", "say": "就在店门口"},
     "door": {"name": "店门口", "aliases": ["门口", "大门", "入口", "出口", "出店"], "x": 0.6, "y": 0.9, "yaw": 3.14, "kind": "exit", "say": "进门的地方"},

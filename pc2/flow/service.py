@@ -95,6 +95,7 @@ class Service:
         self.snapshot: dict = {}
         self._signal_state = None
         self.spoke: deque = deque()  # 最近几秒自己说过的话，用来认回声
+        self.broken: dict | None = None  # 被打断、还没走完的带路
         self._ended = self._first = None  # 顾客说完的时刻；等着开口的那句回答
         self._heard_log: list = []
         self._recover()
@@ -288,8 +289,7 @@ class Service:
             v.tour_t = None
             self._next_stop()
             return
-        r = self.dialog.hear(text)
-        self._answer(r, ms)
+        self._answer(self._think(text), ms)
 
     def _echo(self, text) -> bool:
         """识别结果的读音和自己刚才说的话高度重合，是回声。按读音比，识别错字也认得出。"""
@@ -342,6 +342,17 @@ class Service:
             self.say(f"快到了，还有{max(1, round(left))}米左右。", cut=True, kind="带路")
             return True
         return False
+
+    def _think(self, text) -> Reply:
+        """对话层万一出错也不能影响行走和安全：记下来，请店员帮忙，会话继续。"""
+        try:
+            return self.dialog.hear(text)
+        except Exception as e:
+            import traceback
+
+            self.led.event("dialog_error", self._sid, text=text, why=f"{type(e).__name__}: {e}"[:200], where=traceback.format_exc()[-400:])
+            self.dialog.expect = None
+            return Reply("不好意思，这个问题我没处理好。我请店员过来帮您。", "ticket", "转人工", mood="sorry").act("ticket", kind="转人工", detail=f"机器人没答上：{text}", place=self._here() or "")
 
     # ================= 执行回答 =================
     def _answer(self, r: Reply, ms=None):
@@ -423,7 +434,7 @@ class Service:
             self.say(say)
         self.led.close_session(v.sid, v.turns, {"result": result, "source": v.source, "seconds": round(self.now() - v.begun, 1), "topics": v.topics, "guided": v.guided, "guide_ok": v.guide_ok, "orders": v.orders})
         self.visit = None
-        self.gate = None
+        self.gate = self.broken = None
         self.watch.clear()
         for p in self._people():  # 刚服务完的人还没走远，不要马上又打招呼
             self._remember(p)
@@ -667,9 +678,31 @@ class Service:
             self._fault("停止请求没有生效", ("runaway",))
         elif job.outcome == "changed":
             pass
+        elif job.outcome == "interrupted":
+            self.broken = {"point": job.goal, "sku": g.get("sku"), "then": g.get("then", ""), "at": self.now()}
+            if self.mode == "lead":  # 不是接管也不是停机，而是电量、过温这类原因走不了
+                self._cannot(self.broken, job.why)
         elif self.mode == "lead":
             self.dialog.here = self._here() or "way"
             self._set("talk", job.why)
+
+    def _take_up(self, say=""):
+        """被接管或故障打断的那段路，恢复后接着办：已经到了就直接讲解，没到就问要不要继续。"""
+        g, self.broken = self.broken, None
+        if not self.visit or not g or self.now() - g["at"] > 240:
+            if say:
+                self.say(say, kind="故障")
+            return
+        self.visit.active = self.now()
+        if self._here() == g["point"]:
+            if say:
+                self.say(say, kind="故障")
+            self.led.event("take_up", self._sid, goal=g["point"], how="已经在目的地")
+            self._arrive(g["point"], g["sku"], g["then"])
+            return
+        self.led.event("take_up", self._sid, goal=g["point"], how="询问是否继续")
+        self.dialog.expect = {"kind": "guide", "point": g["point"], "sku": g["sku"], "then": g["then"]}
+        self.say(f"{say}刚才去{self._name(g['point'])}的路还没走完，要接着带您过去吗？", kind="带路")
 
     def _arrive(self, point, sku, then, near=False):
         v = self.visit
@@ -714,7 +747,9 @@ class Service:
             elif t - self.clear_t >= c["manual_back_s"]:
                 self.led.event("manual_off", self._sid, seconds=round(t - self.manual_t, 1))
                 self._set("talk" if self.visit else "idle", "人工接管结束")
-                if not self.visit:
+                if self.visit:
+                    self._take_up()
+                else:
                     self._settle("人工接管结束")
         # 站立之外的模式短暂出现是正常切换，持续几秒才算没站好
         if s.mode and s.mode not in WALKABLE and not remote:
@@ -780,8 +815,10 @@ class Service:
         self.led.event("fault_off", self._sid, seconds=round(self.now() - (self.fault_t or self.now()), 1), how=how)
         self.need_ok = False
         self._set("talk" if self.visit else "idle", how)
-        self.say("我恢复好了，继续为您服务。", kind="故障")
-        if not self.visit:
+        if self.visit:
+            self._take_up("我恢复好了。" if self.broken else "我恢复好了，继续为您服务。")
+        else:
+            self.say("我恢复好了，继续为您服务。", kind="故障")
             self._settle(how)
 
     # ================= 工单与订单跟进 =================

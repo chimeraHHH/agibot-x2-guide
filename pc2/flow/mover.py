@@ -402,7 +402,7 @@ class Mover:
         j.state, j.outcome, j.why, j.ended = "done", outcome, why, self.now()
         p = self.robot.state.pose
         gx, gy = self.router._xy(j.goal)
-        self.log("nav_end", goal=j.goal, outcome=outcome, why=why, seconds=round(j.ended - j.begun, 1), meters=round(j.walked, 1),
+        self.log("nav_end", goal=j.goal, purpose=j.purpose, outcome=outcome, why=why, seconds=round(j.ended - j.begun, 1), meters=round(j.walked, 1),
                  attempts=j.tries + 1, blocks=j.blocks, error=round(p.to(gx, gy), 2) if p else None)
         return j
 

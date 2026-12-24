@@ -14,6 +14,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 CN = timezone(timedelta(hours=8))
 OPEN = ("confirmed", "paid")
@@ -277,6 +278,16 @@ class Ledger:
         self.db.execute("update coupon set state='used',used=? where code=?", (self.wall(), code))
         self.event("coupon_used", r["session"], promo=r["promo"], code=code, who=who)
         return True, r["promo"]
+
+    def reader(self):
+        """给网页线程用的只读连接，不和决策线程抢事务。内存库没法另开连接，直接共用。"""
+        if self.path == ":memory:":
+            return self
+        r = object.__new__(Ledger)
+        r.path, r.wall, r.rng, r._tail = self.path, self.wall, self.rng, ""
+        r.db = sqlite3.connect(f"file:{quote(self.path)}?mode=ro", uri=True, check_same_thread=False, timeout=3)
+        r.db.row_factory = sqlite3.Row
+        return r
 
     def backup(self, target):
         dst = sqlite3.connect(str(target))

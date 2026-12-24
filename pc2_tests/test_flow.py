@@ -378,6 +378,57 @@ class Flow(unittest.TestCase):
         self.assertFalse(w.sv.mover.active)
         self.assertEqual(w.last("health")["level"], "hot")
 
+    def test_offers_to_finish_the_walk_after_a_takeover(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.body.faults.remote = "rc"
+        w.run(5)
+        self.assertEqual(w.sv.mode, "manual")
+        w.body.faults.remote = ""
+        w.run(12)
+        self.assertIn("还没走完", w.said[-1])
+        w.tell("好的")
+        self.ended(w)
+        self.assertEqual(w.last("nav_end")["outcome"], "arrived")
+        self.assertEqual(w.last("nav_end")["goal"], "shoes")
+
+    def test_introduces_directly_if_staff_already_brought_it_there(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.body.faults.remote = "rc"
+        w.run(2)
+        p = w.site["points"]["shoes"]
+        w.body.x, w.body.y, w.body.yaw = p["x"], p["y"], p["yaw"]
+        w.run(2)
+        w.body.faults.remote = ""
+        w.run(9)
+        self.assertEqual(w.last("take_up")["how"], "已经在目的地")
+        self.assertIn("鞋区", " ".join(w.said[-2:]))
+
+    def test_offers_to_finish_the_walk_after_an_emergency_stop(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.body.faults.estop = True
+        w.run(6)
+        w.body.faults.estop = False
+        w.run(20)
+        self.assertIn("还没走完", w.said[-1])
+
+    def test_keep_going_in_many_words(self):
+        for x in ("继续走吧", "好了，继续", "接着走吧", "可以了，往前走"):
+            w = self.world()
+            self.lead(w)
+            w.run(3)
+            w.tell("停一下", cut=True)
+            w.run(3)
+            self.assertLess(w.body.speed, 0.05)
+            w.tell(x, cut=True)
+            w.run(3)
+            self.assertGreater(w.body.speed, 0.1, x)
+
     def test_microphone_failure_is_reported(self):
         w = self.world()
         w.sv.handle({"type": "mic", "ok": False})

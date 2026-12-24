@@ -100,6 +100,9 @@ class Shop:
             p.score += 0.8 * min(1.0, i.now / top)  # 不要在千元预算里总推最便宜的
         if i.sale is not None:
             p.score += 0.4
+        if want.get("cheap"):  # 顾客说想便宜点：同类里越便宜越靠前
+            dear = max((x.now for x in self.kb.on_sale() if x.group == i.group), default=i.now)
+            p.score += 4 * (1 - i.now / dear)
         return p
 
     def _miss(self, i, want) -> dict:

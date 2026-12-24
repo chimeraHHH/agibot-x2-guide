@@ -278,5 +278,51 @@ class Catalogue(unittest.TestCase):
         self.assertTrue(KB.demo)
 
 
+class SmallTalkInTheShop(unittest.TestCase):
+    """长稳压测里没听懂或出错过的说法。"""
+
+    def setUp(self):
+        from pc2.ops.world import World
+
+        self.w = World()
+        self.w.run(5)
+        self.w.walk_in()
+        self.w.run(8)
+
+    def topic(self, *lines):
+        for x in lines:
+            self.w.tell(x)
+        return self.w.last("answer")
+
+    def test_asking_for_cheaper_before_seeing_anything(self):
+        self.assertNotEqual(self.topic("便宜点")["reply"], "unknown")
+        self.assertIsNone(self.w.last("dialog_error"))
+
+    def test_acknowledging_is_not_a_question(self):
+        self.assertEqual(self.topic("好的知道了")["reply"], "ok")
+
+    def test_call_them_after_a_failed_answer(self):
+        self.assertEqual(self.topic("帮我订张机票", "叫吧")["topic"], "转人工")
+
+    def test_buying_what_was_just_picked(self):
+        self.assertEqual(self.topic("想买双走路舒服的鞋", "就要第一件", "37码", "好，就买这些")["reply"], "confirm")
+
+    def test_other_colours_come_from_stock(self):
+        a = self.topic("想买件上班穿的大衣", "换个颜色")
+        self.assertEqual(a["reply"], "offer")
+        self.assertTrue(a["skus"])
+
+    def test_garment_defects_become_tickets(self):
+        for x in ("这件衣服上有个洞", "扣子少了一颗", "那条裤子勾丝了"):
+            self.setUp()
+            self.assertEqual(self.topic(x)["topic"], "商品问题", x)
+
+    def test_a_bug_in_the_dialogue_never_stops_the_service(self):
+        self.w.sv.dialog._route = lambda m: 1 / 0
+        self.w.tell("带我去鞋区")
+        self.assertEqual(self.w.last("dialog_error")["why"], "ZeroDivisionError: division by zero")
+        self.assertTrue(self.w.led.tickets())
+
+
 if __name__ == "__main__":
     unittest.main()

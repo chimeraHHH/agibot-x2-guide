@@ -113,7 +113,7 @@ class Dialog:
             r = self._issue(m, *issue)
             if r:
                 return r
-        for name in ("staff", "bye", "paid", "order_status", "style_test", "cancel_order", "remove", "change", "wait"):
+        for name in ("staff", "bye", "paid", "order_status", "style_test", "cancel_order", "remove", "change", "wait", "ack"):
             if m.has(name):
                 r = getattr(self, "_" + name)(m)
                 if r:
@@ -563,6 +563,10 @@ class Dialog:
         """嫌贵：在同类里找更便宜的；没有就直说已经是最低，再给别的品类。"""
         self._merge(m)
         shown = [self.kb.items[s] for s in ([self.focus] if self.focus else self.offers)]
+        if not shown:  # 还没看过哪款就说想便宜点
+            self.want["cheap"] = True
+            m.intents = [x for x in m.intents if x != "cheaper"]
+            return self._recommend(m)
         low = min(i.now for i in shown)
         group = self.want.get("category") or [shown[0].group]
         keep = {k: v for k, v in self.want.items() if k not in ("budget", "category", "narrow")}
@@ -1171,7 +1175,7 @@ class Dialog:
         if self.cart:
             cats = m.slots.get("category")
             line = next((c for c in self.cart if cats and self.shop._category(self.kb.items[c.sku], {"category": cats})), None) or next((c for c in self.cart if c.sku == self.focus), self.cart[-1])
-        sku = line.sku if line else self.focus
+        sku = line.sku if line else self.focus or (self.offers[0] if self.offers and re.search(r"颜色|别的色", m.text) else None)
         if not sku:
             return None
         i = self.kb.items[sku]
@@ -1208,6 +1212,12 @@ class Dialog:
                 self.offers, self.focus = [a.sku], a.sku
                 return Reply(f"这款没有{color[0]}，{color[0]}的有{a.name}，{yuan(a.now)}。想换成这款吗？可以说就要这件。", "offer", "修改订单", [a.sku])
             return Reply(f"这款只有{i.color_name or join(i.colors)}，暂时没有{color[0]}。", "no_color", "修改订单", [sku])
+        if re.search(r"颜色|别的色", m.text):  # 没说要什么颜色：把同类里有的颜色报出来
+            same = [x for x in self.kb.on_sale() if x.category == i.category and x.sku != sku and not set(x.colors) & set(i.colors) and self.shop.stock(x.sku) != 0][:3]
+            if not same:
+                return Reply(f"{i.name}只有{i.color_name or join(i.colors)}，同类里暂时没有别的颜色。", "no_color", "修改订单", [sku])
+            self.offers, self.focus = [x.sku for x in same], None
+            return Reply(f"这款是{i.color_name or join(i.colors)}。换颜色的话有" + "，".join(("" if any(c in x.name for c in (x.color_name, *x.colors) if c) else f"{x.color_name or join(x.colors)}的") + f"{x.name}{yuan(x.now)}" for x in same) + "。喜欢哪一款？", "offer", "商品推荐", list(self.offers))
         return None
 
     # ================= 试衣 =================
@@ -1350,6 +1360,11 @@ class Dialog:
 
     def _bye(self, m) -> Reply:
         return Reply("好的，慢走，欢迎下次再来！", "bye", "告别", mood="happy", gesture="bye").act("end")
+
+    def _ack(self, m) -> Reply | None:
+        if len(m.intents) > 1:
+            return None
+        return Reply("好的，还需要什么随时跟我说。", "ok", "确认")
 
     def _wait(self, m) -> Reply:
         return Reply("好的，您慢慢看，我就在旁边。需要的时候叫我就行。", "wait", "自行浏览").act("ease")

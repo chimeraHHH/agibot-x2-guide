@@ -83,6 +83,11 @@ class Mock:
             node.create_service(getattr(srv, name), "/aimdk_5Fmsgs/srv/" + name, self._wrap(name, fn), callback_group=many)
         node.create_timer(1 / self.HZ, self.step)
         self.t = time.monotonic()
+        self.room = None
+        self.p_focus = pub(msg.FocusResponse, "/aima/hal/audio/focus_response", q(rel, tl, 5))
+        self.p_play = pub(msg.PlayStateChange, "/aima/hal/audio/play_state", q(be, tl, 5))
+        self.p_mic = pub(msg.AudioCapture, "/aima/hal/audio/capture", q(rel, vol, 20))
+        self.holder, self.alarm_until = "", 0.0
 
     def _wrap(self, name, fn):
         def serve(req, res):
@@ -135,15 +140,17 @@ class Mock:
         self.calls.append("tts:" + r.tts_req.text)
 
     def on_focus(self, r, a):
-        for f in ("reponse", "response"):
-            if hasattr(a, f) and hasattr(getattr(a, f), "header"):
-                getattr(a, f).header.code = 0
-        if hasattr(a, "focus_response"):
-            a.focus_response.focus_gain = True
+        a.reponse.status.value = 1
+        a.focus_response.pkg_name = r.focus_requester.pkg_name
+        a.focus_response.focus_gain = time.monotonic() > self.alarm_until
+        if a.focus_response.focus_gain:
+            self.holder = r.focus_requester.pkg_name
 
     def on_audio(self, m):
         self.audio["bytes"] += len(m.data.data)
         self.audio["last"] = time.monotonic()
+        if self.room and time.monotonic() > self.alarm_until:
+            self.room.speaker(m)
 
     def on_control(self, m):
         c = json.loads(m.data)
@@ -158,6 +165,17 @@ class Mock:
         if "drop_service" in c:
             self.drop_service, self.asked = c["drop_service"], {}
         self.late_service = c.get("late_service", self.late_service)
+        if "room" in c:
+            self.room = Room(self, **c["room"])
+        if "say_wav" in c:
+            self.room.person(c["say_wav"], c.get("db", -26))
+        if "alarm" in c:  # 系统播安全告警，抢走音频焦点
+            self.alarm_until = time.monotonic() + c["alarm"]
+            f = self.M.FocusResponse()
+            f.pkg_name, f.focus_gain = self.holder, False
+            self.p_focus.publish(f)
+            if self.room:
+                self.room.flush()
         if c.get("walk_in"):
             f = lambda d: (b.x + d * math.cos(b.yaw), b.y + d * math.sin(b.yaw))
             b.people.append(Walker(*f(3.0), "walk", to=f(1.2)))
@@ -252,6 +270,104 @@ class Mock:
         cloud.point_step, cloud.height, cloud.width = 16, 1, len(pts) // 16
         cloud.row_step, cloud.data, cloud.is_dense = len(pts), bytes(pts), True
         self.p_cloud.publish(cloud)
+
+
+class Room:
+    """喇叭、麦克风和房间：播放的声音带混响回到 4 路麦，加上顾客说话和店内噪声。"""
+
+    def __init__(self, mock, noise=None, noise_db=-46, echo_db=-14, seed=2):
+        import threading
+
+        import numpy as np
+
+        self.np, self.mock, self.rng = np, mock, np.random.default_rng(seed)
+        self.N, self.taps = 480, 2400
+        self.out = np.zeros(0, np.float32)
+        self.wait = 0
+        self.playing = False
+        self.voices: list = []
+        self.lock = threading.Lock()
+        self.echo = np.stack([self._rir(18 + 3 * c, 0.5) for c in range(4)]) * 10 ** ((echo_db + 20) / 20)
+        self.tail = np.zeros((4, self.taps + self.N))
+        self.noise = self._load(noise) if noise else self.rng.standard_normal(16000 * 5).astype(np.float32)
+        self.noise *= 10 ** (noise_db / 20) / (self.noise.std() + 1e-9)
+        self.k = 0
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _load(self, path):
+        from ..speech.synth import read_wav
+
+        return read_wav(path).astype(self.np.float32) / 32768
+
+    def _rir(self, delay, rev):
+        np = self.np
+        h, t = np.zeros(self.taps), np.arange(self.taps - delay) / 16000
+        h[delay] = 1
+        h[delay:] += rev * self.rng.standard_normal(self.taps - delay) * np.exp(-6.9 * t / 0.35) * 0.12
+        return h
+
+    def speaker(self, m):
+        x = self.np.frombuffer(bytes(m.data.data), "<i2").astype(self.np.float32) / 32768
+        with self.lock:
+            if not len(self.out):
+                self.wait = 4  # 缓冲 120 毫秒才出声
+            self.out = self.np.concatenate([self.out, x])
+
+    def flush(self):
+        with self.lock:
+            self.out = self.out[:0]
+
+    def person(self, path, db):
+        np, x = self.np, self._load(path)
+        x *= 10 ** (db / 20) / (np.sqrt(np.mean(x[np.abs(x) > 0.05 * np.abs(x).max()] ** 2)) + 1e-9)
+        d = self.rng.integers(0, 9, 4)
+        sound = np.stack([np.convolve(x, self._rir(60 + int(k), 0.3)) for k in d])  # 先算完再入列，混响要算几十毫秒
+        with self.lock:
+            self.voices.append([0, sound])
+
+    def _run(self):
+        np, N, M = self.np, self.N, self.mock.M
+        due = time.monotonic()
+        while self.mock.rclpy.ok():
+            due += N / 16000
+            time.sleep(max(0.0, due - time.monotonic()))
+            spk = np.zeros(N, np.float32)
+            with self.lock:
+                if self.wait:
+                    self.wait -= 1
+                elif len(self.out):
+                    x, self.out = self.out[:N], self.out[N:]
+                    spk[: len(x)] = x
+            loud = bool(np.abs(spk).max() > 0) or bool(len(self.out))
+            if loud != self.playing:
+                self.playing = loud
+                s = M.PlayStateChange()
+                s.pkg_name, s.state.value = self.mock.holder, 1 if loud else 2
+                self.mock.p_play.publish(s)
+            y = np.tanh(spk * 2) / 2
+            for c in range(4):
+                e = np.convolve(y, self.echo[c])
+                self.tail[c, : len(e)] += e
+            mic = self.tail[:, :N].copy()
+            self.tail = np.roll(self.tail, -N, 1)
+            self.tail[:, -N:] = 0
+            with self.lock:
+                for v in self.voices:
+                    x = v[1][:, v[0] : v[0] + N]
+                    mic[:, : x.shape[1]] += x
+                    v[0] += N
+                self.voices = [v for v in self.voices if v[0] < v[1].shape[1]]
+            self.k += 1
+            for c in range(4):
+                j = (self.k * N + 1777 * c) % (len(self.noise) - N)
+                mic[c] += self.noise[j : j + N]
+            frame = np.concatenate([mic, spk[None] * 0.6, spk[None] * 0.6])
+            m = M.AudioCapture()
+            m.stamps = self.mock.node.get_clock().now().to_msg()
+            m.mic_channels, m.ref_channels = 4, 2
+            m.info.channels, m.info.sample_rate = 6, 16000
+            m.data.data = (np.clip(frame, -1, 1) * 32767).astype("<i2").T.tobytes()
+            self.mock.p_mic.publish(m)
 
 
 def main(argv=None):

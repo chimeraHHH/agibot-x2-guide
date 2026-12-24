@@ -10,11 +10,14 @@ import queue
 import random
 import re
 import threading
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..brain.dialog import Dialog, Reply
-from ..brain.text import spoken, yuan
+from ..brain.fuzzy import syllables
+from ..brain.pick import choose
+from ..brain.text import clean, spoken, yuan
 from ..ledger import CN, STATE_NAME
 from ..robot.base import OWN, WALKABLE
 from .mover import Mover
@@ -30,6 +33,8 @@ DEFAULT = {
 FACE = {"idle": "blink", "talk": "smile", "lead": "happy", "back": "blink", "manual": "serious", "fault": "error", "rest": "sleep", "boot": "blink", "closed": "sleep"}
 LIGHT = {"idle": "breathe", "talk": "listen", "lead": "move", "back": "move", "manual": "manual", "fault": "alarm", "rest": "low", "boot": "breathe", "closed": "off"}
 MODE_NAME = {"boot": "启动中", "idle": "待机迎宾", "talk": "接待中", "lead": "带路中", "back": "返回接待点", "manual": "人工接管", "fault": "故障停机", "rest": "低电待换电", "closed": "停止营业"}
+
+_MAYBE_STOP = re.compile(r"^(?:[听林零行醒挺廷亭定顶灵铃]一?[下哈]|[听挺亭]|别[走着]了?|站[住柱]|等[等下]?)$")
 
 
 @dataclass
@@ -89,6 +94,8 @@ class Service:
         self.volume = site.get("voice", {}).get("volume", 70)
         self.snapshot: dict = {}
         self._signal_state = None
+        self.spoke: deque = deque()  # 最近几秒自己说过的话，用来认回声
+        self._ended = self._first = None  # 顾客说完的时刻；等着开口的那句回答
         self._heard_log: list = []
         self._recover()
 
@@ -117,6 +124,8 @@ class Service:
     def step(self):
         for ev in [*self.robot.poll(), *self.voice.poll()]:
             self.handle(ev)
+        if self.voice.speaking and (not self.spoke or self.spoke[-1][1] != self.voice.text or self.now() - self.spoke[-1][0] > 1):
+            self.spoke.append((self.now(), self.voice.text))
         self._drain()
         self._guard()
         job = self.mover.tick()
@@ -133,6 +142,10 @@ class Service:
         kind = ev["type"]
         if kind == "nav":
             self.mover.on_nav(ev["task"], ev["status"])
+        elif kind == "begin":
+            if self._first and ev["token"] == self._first[0]:
+                self.led.event("latency", self._sid, s=round(self.now() - self._first[1], 2))
+                self._first = None
         elif kind == "spoken":
             if self.gate and ev["token"] == self.gate["token"]:
                 self.gate["at"] = self.now()
@@ -141,7 +154,20 @@ class Service:
             if self.visit:
                 self.visit.active = self.now()
         elif kind == "heard":
-            self.hear(ev["text"], **{k: v for k, v in ev.items() if k not in ("type", "text")})
+            texts = ev.get("texts") or [ev["text"]]
+            text, conf, which = choose(self.kb.nlu, texts, expect=self.dialog.expect)
+            if len(texts) > 1:
+                self.led.event("asr", self._sid, texts=texts, pick=which, conf=conf, snr=ev.get("snr"), play=ev.get("play"), ms=ev.get("ms"))
+            self._ended = ev.get("ended")
+            self.hear(text, near=ev.get("near", True), tts=ev.get("play", False), conf=conf, ms=ev.get("ms"), began=ev.get("began"))
+            self._ended = None
+        elif kind == "vad":
+            if self.visit and ev["on"]:
+                self.visit.active = self.now()  # 顾客正在说话，别抢话
+        elif kind == "mic":
+            self.led.event("mic", ok=ev["ok"])
+            if not ev["ok"]:
+                self._ticket("设备问题", "收不到麦克风声音，机器人暂时听不见，请用手机台或重启交互程序", self._here() or "", True)
         elif kind == "touch":
             self._touched()
         elif kind == "log":
@@ -182,6 +208,8 @@ class Service:
     # ================= 说话 =================
     def say(self, text, cut=False, kind=""):
         self.token += 1
+        if self._ended is not None:  # 回答顾客的第一句，记下从说完到开口用了多久
+            self._first, self._ended = (self.token, self._ended), None
         self.voice.say(spoken(text), self.token, cut=cut)
         self.led.event("said", self._sid, text=text, topic=kind)
         return self.token
@@ -215,7 +243,7 @@ class Service:
             self.robot.light(LIGHT.get(key, "breathe"))
 
     # ================= 听到顾客说话 =================
-    def hear(self, text: str, near=True, tts=False, conf=1.0, ms=None, call=False, **_):
+    def hear(self, text: str, near=True, tts=False, conf=1.0, ms=None, call=False, began=None, **_):
         """near：近处说话；tts：机器人正在播报时听到的；call：叫了机器人的名字。"""
         text = (text or "").strip()
         if not text or self.mode in ("boot",):
@@ -223,7 +251,12 @@ class Service:
         m = self.kb.nlu.parse(text)
         named = call or any(n in text for n in (self.dialog.robot, "机器人"))
         urgent = m.has("emergency", "stop")
+        if self.mover.active and not urgent and _MAYBE_STOP.search(m.text):
+            # 走路时听到“听一下、林一下”这类短句，多半是“停一下”。停错了无妨，漏停不行
+            m.intents.insert(0, "stop")
+            urgent = True
         if self._echo(text) and not urgent:
+            self.led.event("ignored", self._sid, text=text, why="自己的回声")
             return
         useful = not m.empty and (m.intents or m.skus or m.places or m.slots or m.topics or m.yes or m.no)
         if self.quiet and not (named or urgent):
@@ -259,12 +292,21 @@ class Service:
         self._answer(r, ms)
 
     def _echo(self, text) -> bool:
-        """识别结果和自己正在说的话高度重合，是回声。"""
-        mine = self.voice.text if self.voice.speaking else ""
-        if not mine or len(text) < 3:
+        """识别结果的读音和自己刚才说的话高度重合，是回声。按读音比，识别错字也认得出。"""
+        now = self.now()
+        if self.voice.speaking:
+            self.spoke.append((now, self.voice.text))
+        while self.spoke and now - self.spoke[0][0] > 3:
+            self.spoke.popleft()
+        a = syllables(clean(text))
+        if len(a) < 3:
             return False
-        grams = {text[i : i + 2] for i in range(len(text) - 1)}
-        return sum(g in mine for g in grams) >= 0.7 * len(grams)
+        for mine in {t for _, t in self.spoke if t}:
+            b = "".join(f"[{x}]" for x in syllables(clean(mine)))
+            grams = [f"[{x}][{y}]" for x, y in zip(a, a[1:])]
+            if sum(g in b for g in grams) >= 0.7 * len(grams):
+                return True
+        return False
 
     def _while_moving(self, m) -> bool:
         """边走边说：停、继续、不去了直接执行；其他问题照常回答，不影响行走。"""

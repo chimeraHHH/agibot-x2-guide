@@ -322,6 +322,67 @@ class Flow(unittest.TestCase):
         self.assertIn("外套区", w.said[-1])
 
     # ---- 店员与并发 ----
+    def test_sounds_like_stop_is_treated_as_stop_while_walking(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.sv.hear("听一下")
+        w.run(2)
+        self.assertIn("customer", w.sv.mover.job.hold)
+        self.assertLess(w.body.speed, 0.05)
+
+    def test_own_voice_heard_back_is_not_a_customer(self):
+        w = self.world()
+        self.visit(w)
+        w.hush()
+        w.sv.say("鞋区就在您的右手边，请慢慢看。")
+        w.run(0.5)
+        n = w.sv.visit.turns
+        w.sv.handle({"type": "heard", "texts": ["斜区就在你的右手边"], "near": True, "play": True})
+        self.assertEqual(w.sv.visit.turns, n)
+        self.assertEqual(w.last("ignored")["why"], "自己的回声")
+
+    def test_picks_the_recogniser_that_makes_sense(self):
+        w = self.world()
+        self.visit(w)
+        w.sv.handle({"type": "heard", "texts": ["是么么先带我带我", "带我去看大衣"], "near": True})
+        self.assertEqual(w.last("asr")["pick"], 1)
+        self.assertEqual(w.last("heard")["text"], "带我去看大衣")
+
+    def test_touching_the_head_stops_and_touching_again_continues(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.body.touched = True
+        w.run(1.5)
+        self.assertLess(w.body.speed, 0.05)
+        w.body.touched = True
+        w.run(3)
+        self.assertGreater(w.body.speed, 0.1)
+
+    def test_bumping_into_someone_ends_the_walk_and_calls_staff(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.sv.hear("你撞到我了")
+        w.run(3)
+        self.assertFalse(w.sv.mover.active)
+        self.assertTrue(any(t["urgent"] for t in w.led.tickets()))
+
+    def test_overheated_joints_rest_instead_of_walking(self):
+        w = self.world()
+        w.body.faults.hot = True
+        w.run(1)
+        self.visit(w, "带我去鞋区", "好")
+        w.run(8)
+        self.assertFalse(w.sv.mover.active)
+        self.assertEqual(w.last("health")["level"], "hot")
+
+    def test_microphone_failure_is_reported(self):
+        w = self.world()
+        w.sv.handle({"type": "mic", "ok": False})
+        self.assertTrue(any("麦克风" in t["detail"] for t in w.led.tickets()))
+
     def test_urgent_ticket_is_called_again_until_taken(self):
         w = self.world()
         self.visit(w, "我要投诉", "店员态度很差")

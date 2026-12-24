@@ -427,6 +427,16 @@ class RosRobot(B.Robot):
         if self.light_now and now - self.light_t > 60:
             self.light(self.light_now)
 
+    def tts(self, text):
+        """机器人自带合成，本地语音不可用时的兜底。优先级 6，不压过系统安全告警。"""
+        def build(r):
+            r.header.header.stamp = self._stamp()
+            r.tts_req.text, r.tts_req.domain, r.tts_req.trace_id = text, SOURCE, str(int(time.time() * 1000))
+            r.tts_req.is_interrupted, r.tts_req.priority_weight, r.tts_req.priority_level.value = True, 0, 6
+            return r
+
+        self.calls.submit("tts", self.srv.PlayTts, SRV + "PlayTts", build, lambda r: None if r is not None and r.tts_resp.is_success else self._log("tts_failed", text=text[:40]), timeout=0.5, tries=4)
+
     def volume(self, value):
         def build(r):
             r.request.header.stamp = self._stamp()

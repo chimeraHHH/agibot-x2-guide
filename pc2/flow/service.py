@@ -117,6 +117,9 @@ class Service:
             for r in open_:
                 self.led.db.execute("update session set ended=?,outcome=? where id=?", (last["ts"], '{"result": "断电中断"}', r["id"]))
             self.led.event("power_back", gap=gap, sessions=len(open_), orders=len(self.led.orders(("confirmed", "paid"))), mode=last.get("mode"))
+            walk = self.led.events(("nav_start", "nav_end"), limit=1)
+            if walk and walk[0]["kind"] == "nav_start":
+                self.mover.adopt(walk[0]["task"])
         self.led.event("boot", version=self.version, kb=self.kb.version, demo=self.kb.demo)
         self.led.sync_stock(self.kb)
 
@@ -271,7 +274,7 @@ class Service:
         if self._echo(text) and not urgent:
             self.led.event("ignored", self._sid, text=text, why="自己的回声")
             return
-        useful = not m.empty and (m.intents or m.skus or m.places or m.slots or m.topics or m.yes or m.no)
+        useful = not m.empty and (m.intents or m.skus or m.places or m.slots or m.topics or m.yes or m.no or (m.soft and self.dialog.expect))
         if self.quiet and not (named or urgent):
             return
         if not self.visit:

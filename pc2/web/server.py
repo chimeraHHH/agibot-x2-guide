@@ -30,7 +30,7 @@ HERE = Path(__file__).parent
 STAFF = {"order", "ticket", "pause", "resume", "stop", "go", "quiet", "open", "say", "volume", "locate", "stand", "stock", "coupon", "note", "finish", "ask", "place_ok", "setup"}
 PAGES = {"/": "app.html", "/board": "board.html", "/setup": "setup.html"}
 PARTS = {"/base.css": "text/css; charset=utf-8", "/base.js": "text/javascript; charset=utf-8"}
-SHEETS = {"店方资料.xlsx", "商品.csv", "问答.csv", "设施.csv", "商户.csv", "活动.csv"}
+SHEETS = {"店方资料.xlsx", "商品.csv", "问答.csv", "设施.csv", "商户.csv", "活动.csv", "读法.csv"}
 MAX_BODY = 8 << 20
 
 

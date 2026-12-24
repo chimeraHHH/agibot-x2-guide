@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 import unittest
 from datetime import date
 from pathlib import Path
@@ -55,6 +56,23 @@ class Text(unittest.TestCase):
 class Understanding(unittest.TestCase):
     def slots(self, text):
         return KB.nlu.parse(text).slots
+
+    def test_half_heard_yes(self):
+        for s in ("跑的走吧", "套的走吧", "好的揍吧", "那就走吧"):
+            m = KB.nlu.parse(s)
+            self.assertTrue(m.soft and not m.yes, s)
+        for s in ("不走吧", "先不走吧", "等下走吧", "你走吧", "下次可以", "算了走吧", "妈妈走吧", "可以吗", "好的再见", "带我去看鞋子"):
+            self.assertFalse(KB.nlu.parse(s).soft, s)
+
+    def test_half_heard_yes_starts_guiding_but_never_places_an_order(self):
+        d = Dialog(KB, rng=random.Random(1), reach=lambda p: True)
+        d.hear("带我去鞋区")
+        self.assertEqual(d.hear("跑的走吧").kind, "go")
+        d = Dialog(KB, rng=random.Random(1), reach=lambda p: True)
+        d.hear("我要买驼色双面呢大衣M码一件")
+        d.hear("就这些")
+        self.assertEqual(d.expect["kind"], "confirm")
+        self.assertNotEqual(d.hear("跑的可以").kind, "submit")
 
     def test_conditions(self):
         s = self.slots("想买一件上班穿的黑色大衣，一千八以内，M码，不要太紧")
@@ -247,6 +265,48 @@ class Shopping(unittest.TestCase):
         gone = self.d.offers[0]
         self.d.update_kb(new)
         self.assertNotIn(gone, self.d.offers)
+
+
+# 场景 → 机器人问出这句话之前的对话。@ 表示走到了某个点位
+SCENES = {
+    "要带您过去吗": ["鞋子在哪里"], "还要别的吗": ["我要买驼色双面呢大衣M码一件"], "确认下单吗": ["我要买驼色双面呢大衣M码一件", "就这样"], "要叫店员吗": ["寄存处在哪"],
+    "要什么码": ["我要买黑色收腰羊毛大衣"], "要多大的鞋": ["我要买深棕色毛里乐福鞋"], "您穿什么码": ["帮我推荐一件大衣"], "要看这款还是调货": ["燕麦色茧型羊绒大衣有L码吗"],
+    "要带您走一圈吗": ["带我逛一圈"], "周末想做什么": ["测一下我适合什么风格"], "鞋区到了": ["带我去鞋区", "好", "@shoes"],
+}
+
+
+class ShortReplies(unittest.TestCase):
+    """机器人反问之后的短句，见 replies.tsv。"""
+
+    def test_every_reply_is_understood_in_context(self):
+        n = 0
+        for line in (Path(__file__).parent / "replies.tsv").read_text(encoding="utf8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            scene, kinds, must, answers = line.split("\t")
+            for text in answers.split():
+                n += 1
+                d = Dialog(KB, rng=random.Random(1), reach=lambda p: True)
+                for x in SCENES[scene]:
+                    d.arrived(x[1:]) if x[0] == "@" else d.hear(x)
+                r = d.hear(text)
+                with self.subTest(scene=scene, text=text):
+                    self.assertIn(r.kind, kinds.split("|"), r.text)
+                    self.assertTrue(re.search(must, r.text), f"缺“{must}”：{r.text}")
+        self.assertGreater(n, 230)
+
+    def test_the_question_is_asked_again_once_then_a_person_is_offered(self):
+        d = Dialog(KB, rng=random.Random(1), reach=lambda p: True)
+        d.hear("鞋子在哪里")
+        self.assertIn("带您去鞋区吗", d.hear("咕噜咕噜").text)
+        self.assertEqual(d.expect["kind"], "guide", "没听清时问题还在")
+        self.assertIn("店员", d.hear("呱唧呱唧").text)
+
+    def test_quantity_changes_respect_stock(self):
+        d = Dialog(KB, rng=random.Random(1), reach=lambda p: True)
+        d.hear("我要买驼色双面呢大衣M码一件")
+        self.assertIn("只剩3件", d.hear("改成九件").text)
+        self.assertEqual(d.cart[0].qty, 1)
 
 
 class Corpus(unittest.TestCase):

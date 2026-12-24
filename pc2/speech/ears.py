@@ -114,6 +114,7 @@ class Ears:
         self.peeked = False
         self.jobs: queue.Queue = queue.Queue()
         self.blocks = 0
+        self.keep = ""  # 听力测试时把每句话存到这个目录，平时不存
         self.sync = sync  # 离线评测：识别就地完成，不开线程
         if not sync:
             threading.Thread(target=self._decode, daemon=True).start()
@@ -211,11 +212,26 @@ class Ears:
             return self._emit(version, x)
         try:
             mono, _ = align(x)
+            if self.keep:
+                self._save(mono)
             texts = self.asr.texts(loudness(mono), 5.0 if self.sync else 0.45)
             cut = int(self.PRE * RATE * 0.8)
             self.guess = (version, texts, level(mono[cut:] if len(mono) > 2 * cut else mono))
         except Exception as e:
             self.send("log", kind="asr_error", data={"why": str(e)[:200]})
+
+    def tune(self, near=None, keep=None, **_):
+        if near is not None:
+            self.near_snr = float(near)
+        if keep is not None:
+            self.keep = keep
+
+    def _save(self, mono):
+        from .synth import write_wav
+
+        d = Path(self.keep)
+        d.mkdir(parents=True, exist_ok=True)
+        write_wav(d / f"{time.strftime('%Y%m%d_%H%M%S')}_{self.version:05d}.wav", np.clip(mono * 32767, -32768, 32767).astype(np.int16))
 
     def _emit(self, version, info):
         g = self.guess
@@ -286,6 +302,13 @@ class RosIn:
                 yield now - self.last < 3
 
 
+def _orders(port, ears):
+    while not port.closed.is_set():
+        m = port.inbox.get()
+        if m.get("op") == "tune":
+            ears.tune(**{k: v for k, v in m.items() if k != "op"})
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", required=True)
@@ -311,6 +334,7 @@ def main():
         time.sleep(1.5)
         return
     src = RosIn(ears.feed, port.send)
+    threading.Thread(target=_orders, args=(port, ears), daemon=True).start()
     for ok in src.run(port):
         port.send("beat", ok=ok, floor=round(ears.floor.db, 1), erle=round(ears.aec.erle, 1) if ears.aec else 0, blocks=ears.blocks, lag=src.q.qsize())
 

@@ -1,3 +1,3 @@
-"""PC2 application for the AGIBOT X2 Ultra. No simulator transport."""
+"""ANNA ABIGAL 导购机器人，运行在灵犀 X2 的开发计算单元（PC2）上。"""
 
-VERSION = "0.3.0-rc.1"
+VERSION = "1.0.0-rc.1"

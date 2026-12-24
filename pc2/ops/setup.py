@@ -42,6 +42,11 @@ def save_site(path, site):
     os.replace(tmp, path)
 
 
+def _way(text) -> str:
+    """位置说明会拼进“某某在……”，所以去掉开头的“在”和句末的句号。"""
+    return re.sub(r"^(?:就)?(?:在|位于)", "", str(text).strip().strip("。"))[:40]
+
+
 class Setup:
     def __init__(self, sv, home):
         self.sv, self.home = sv, Path(home)
@@ -254,7 +259,7 @@ class Setup:
             if any(p["name"] == name for p in pts.values()):
                 return f"已经有叫“{name}”的点位，请直接选它"
             id = next(f"p{n}" for n in range(1, 1000) if f"p{n}" not in pts)
-            pts[id] = {"name": name, "aliases": [], "say": str(say)[:40], "kind": kind if kind in KINDS else ""}
+            pts[id] = {"name": name, "aliases": [], "say": _way(say), "kind": kind if kind in KINDS else ""}
         elif id not in pts:
             return "没有这个点位"
         near = [p["name"] for k, p in pts.items() if k != id and p.get("x") is not None and math.dist((p["x"], p["y"]), at[:2]) < 0.35]
@@ -306,7 +311,7 @@ class Setup:
                 return "名称不能空，也不能和别的点位重名"
             p["name"] = f["name"]
         if "say" in f:
-            p["say"] = str(f["say"]).strip().rstrip("。")[:40]
+            p["say"] = _way(f["say"])
         if "aliases" in f:
             p["aliases"] = [a for a in re.split(r"[\s,，、]+", str(f["aliases"])) if a][:12]
         if "private" in f:

@@ -92,6 +92,27 @@ def gray_png(w, h, rows):
     return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) + part(b"IDAT", zlib.compress(b"".join(b"\0" + r for r in rows), 6)) + part(b"IEND", b"")
 
 
+def fill_nav(m, stamp, seq, action, task, map_id):
+    """填一条 PNC 请求。避障永远开启（pnc_mode=0）。"""
+    m.header.stamp = m.header.meas_stamp = m.target_pose.header.stamp = stamp
+    m.header.frame_id = m.target_pose.header.frame_id = "map"
+    m.header.sequence = seq
+    m.task_type, m.task_request, m.pnc_mode = 2, int(action), 0
+    m.task_id, m.map_id = int(task["task"]), int(map_id or 0)
+    m.target_pose.pose.position.x, m.target_pose.pose.position.y = float(task["x"]), float(task["y"])
+    m.target_pose.pose.orientation.z, m.target_pose.pose.orientation.w = math.sin(task["yaw"] / 2), math.cos(task["yaw"] / 2)
+    m.target_pose_radius = max(0.25, float(task["radius"]))
+    m.max_forward_speed = float(min(task["speed"], 0.6))
+    line = task.get("line") if action == B.START else None
+    if line:
+        from geometry_msgs.msg import Pose2D
+
+        for i, (x, y) in enumerate(line):
+            a, b = (line[i], line[i + 1]) if i + 1 < len(line) else (line[i - 1], line[i])
+            m.reference_line.append(Pose2D(x=float(x), y=float(y), theta=math.atan2(b[1] - a[1], b[0] - a[0])))
+    return m
+
+
 class Caller:
     """后台服务调用。跨板服务偶尔丢应答，所以短超时、多次重试。"""
 
@@ -414,26 +435,9 @@ class RosRobot(B.Robot):
         return self.node.get_clock().now().to_msg()
 
     def nav(self, action, task):
-        m = self.msg.PncTaskRequest()
         self.seq += 1
-        m.header.stamp = m.header.meas_stamp = m.target_pose.header.stamp = self._stamp()
-        m.header.frame_id = m.target_pose.header.frame_id = "map"
-        m.header.sequence = self.seq
-        m.task_type, m.task_request, m.pnc_mode = 2, int(action), 0  # 避障永远开启
-        m.task_id = int(task["task"])
-        m.map_id = int(self.state.map_id or self.site.get("map", {}).get("id") or 0)
-        m.target_pose.pose.position.x, m.target_pose.pose.position.y = float(task["x"]), float(task["y"])
-        m.target_pose.pose.orientation.z, m.target_pose.pose.orientation.w = math.sin(task["yaw"] / 2), math.cos(task["yaw"] / 2)
-        m.target_pose_radius = max(0.25, float(task["radius"]))
-        m.max_forward_speed = float(min(task["speed"], 0.6))
-        if action == B.START and task["line"]:
-            from geometry_msgs.msg import Pose2D
-
-            line = task["line"]
-            for i, (x, y) in enumerate(line):
-                a, b = (line[i], line[i + 1]) if i + 1 < len(line) else (line[i - 1], line[i])
-                m.reference_line.append(Pose2D(x=float(x), y=float(y), theta=math.atan2(b[1] - a[1], b[0] - a[0])))
-        self.nav_pub.publish(m)
+        map_id = self.state.map_id or self.site.get("map", {}).get("id")
+        self.nav_pub.publish(fill_nav(self.msg.PncTaskRequest(), self._stamp(), self.seq, action, task, map_id))
 
     def _register(self):
         """注册自己的输入源，只用于播放预设手臂动作。优先级低于遥控器和 App。"""

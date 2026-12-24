@@ -65,6 +65,7 @@ class Mover:
         self.job: Job | None = None
         self.bars: list[str] = []  # 外部给的禁行理由，例如地上有水
         self._last_task = 0
+        self.stale: dict | None = None  # 上次运行没有收尾的任务，要先让它停下
 
     # ---------------- 对外 ----------------
     @property
@@ -108,6 +109,7 @@ class Mover:
             plan = self._plan(goal, set())
         except RouteError as e:
             return None, str(e)
+        self.stale = None  # 新任务会顶掉旧任务
         self.job = Job(goal, follow, purpose, self.now(), plan, use_line=self.cfg["use_line"])
         self._launch()
         return self.job, ""
@@ -159,6 +161,8 @@ class Mover:
     # ---------------- 循环 ----------------
     def tick(self) -> Job | None:
         """返回刚刚结束的任务，否则 None。"""
+        if self.stale:
+            self._sweep()
         if not self.active:
             return None
         j, now = self.job, self.now()
@@ -397,6 +401,20 @@ class Mover:
         if now - began > 8:
             return self._finish(outcome, why)
         return None
+
+    def adopt(self, task):
+        """程序中途没了，机器人可能还在走完上一个任务。记下来，等能通信了就叫停。"""
+        self.stale = {"task": task, "x": 0.0, "y": 0.0, "yaw": 0.0, "radius": 0.35, "speed": 0.3, "line": [], "n": 0, "t": -1e9}
+        self._last_task = max(self._last_task, int(task))
+
+    def _sweep(self):
+        q, now = self.stale, self.now()
+        if now - q["t"] < 0.4:
+            return
+        q["t"], q["n"] = now, q["n"] + 1
+        self.robot.nav(B.STOP, q)
+        if q["n"] >= 8:  # 请求可能丢包，也要等通信建立，所以连发几秒
+            self.stale = None
 
     def _finish(self, outcome, why):
         j = self.job

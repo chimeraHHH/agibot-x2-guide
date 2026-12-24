@@ -20,6 +20,6 @@
   "speech": {"near_snr": 9.0, "end_s": 0.6, "speed": 1.08, "threads": 3},
   "voice": {"volume": 70},
   "robot": {},
-  "say": {},
+  "say": {"ANNA ABIGAL": "安娜艾比盖尔"},
   "staff": {"pin": "", "view_pin": "", "call": "店员"}
 }

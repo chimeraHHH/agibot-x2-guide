@@ -42,6 +42,7 @@ def day_start(ts: float) -> float:
 class Ledger:
     def __init__(self, path, wall=time.time, rng=None):
         self.path, self.wall = str(path), wall
+        self.tap = None  # 每记一条事件就通知一次，运行日志用
         self.rng = rng or random.SystemRandom()
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
@@ -73,6 +74,8 @@ class Ledger:
         h = self._digest(self._tail, ts, kind, session, text)
         cur = self.db.execute("insert into event(ts,kind,session,data,prev,hash) values(?,?,?,?,?,?)", (ts, kind, session, text, self._tail, h))
         self._tail = h
+        if self.tap:
+            self.tap(kind, data)
         return cur.lastrowid
 
     def events(self, kinds=None, since=0.0, until=1e18, limit=None, after=0):
@@ -284,7 +287,7 @@ class Ledger:
         if self.path == ":memory:":
             return self
         r = object.__new__(Ledger)
-        r.path, r.wall, r.rng, r._tail = self.path, self.wall, self.rng, ""
+        r.path, r.wall, r.rng, r._tail, r.tap = self.path, self.wall, self.rng, "", None
         r.db = sqlite3.connect(f"file:{quote(self.path)}?mode=ro", uri=True, check_same_thread=False, timeout=3)
         r.db.row_factory = sqlite3.Row
         return r

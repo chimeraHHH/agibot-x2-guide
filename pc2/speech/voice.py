@@ -269,6 +269,8 @@ def main():
             player.hush()
         elif op == "duck":
             player.duck = float(m.get("gain", 0.25)) if m.get("on") else 1.0
+        elif op == "names":
+            synth.names = m["names"]
         elif op == "warm":
             warm += [p for t in m["texts"] for p in synth.parts(t) if not synth.ready(p)]
         elif op == "quit":

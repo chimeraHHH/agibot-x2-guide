@@ -22,6 +22,7 @@ FILES = {
     "设施": ("名称", "位置说明"),
     "商户": ("名称", "位置说明"),
     "活动": ("编号", "名称", "说明"),
+    "读法": ("词", "读法"),
 }
 YES = {"是", "y", "yes", "1", "true", "√", "已核实", "上架"}
 
@@ -108,6 +109,11 @@ def _day(s: str) -> date:
     return date(y, m, d)
 
 
+def _spot(text: str) -> str:
+    """位置说明去掉开头的“在”，拼进“某某在……”时不会重复。"""
+    return re.sub(r"^(?:就)?(?:在|位于)", "", text.strip("。 "))
+
+
 def parse_sizes(text: str) -> dict:
     """“S:2 M:3 L:0”“36*1/37*2”“S、M、L”（件数未知）“均码:5” 都接受。"""
     out = {}
@@ -151,6 +157,7 @@ class KB:
         self.facilities: dict[str, Fact] = {}
         self.merchants: dict[str, Fact] = {}
         self.promos: dict[str, Promo] = {}
+        self.say: dict[str, str] = {}  # 英文和生僻词怎么念
         self.source, self.demo, self.raw = source, demo, tables_
         self.loaded = datetime.now().isoformat(timespec="seconds")
         self.points = (site or {}).get("points", {})
@@ -163,10 +170,11 @@ class KB:
                     self._bad(name, rec, "缺少" + "、".join(missing))
                     continue
                 try:
-                    getattr(self, "_add_" + {"商品": "item", "问答": "faq", "设施": "facility", "商户": "merchant", "活动": "promo"}[name])(rec)
+                    getattr(self, "_add_" + {"商品": "item", "问答": "faq", "设施": "facility", "商户": "merchant", "活动": "promo", "读法": "say"}[name])(rec)
                 except (ValueError, KeyError, TypeError) as e:
                     self._bad(name, rec, str(e))
         self._link()
+        self._check_say((site or {}).get("say", {}))
         self.nlu = NLU(
             items=[(i.sku, [i.name, i.sku, *i.alias, *self._short(i)]) for i in self.items.values()],
             places=self._places(),
@@ -203,11 +211,11 @@ class KB:
     def _add_facility(self, r):
         alias = tables.split(r.get("别名", ""))
         known = L.FACILITY.get(r["名称"], "").split()
-        self.facilities[r["名称"]] = Fact(r["名称"], "facility", [r["名称"], *alias, *known], r["位置说明"].strip("。 "), r.get("带到点位", ""), r.get("开放时间", ""), {}, self._ok(r))
+        self.facilities[r["名称"]] = Fact(r["名称"], "facility", [r["名称"], *alias, *known], _spot(r["位置说明"]), r.get("带到点位", ""), r.get("开放时间", ""), {}, self._ok(r))
 
     def _add_merchant(self, r):
         extra = {k: r.get(k, "") for k in ("业态", "楼层", "招牌", "优惠")}
-        self.merchants[r["名称"]] = Fact(r["名称"], "merchant", [r["名称"], *tables.split(r.get("别名", ""))], r["位置说明"].strip("。 "), r.get("带到点位", ""), r.get("营业时间", ""), extra, self._ok(r))
+        self.merchants[r["名称"]] = Fact(r["名称"], "merchant", [r["名称"], *tables.split(r.get("别名", ""))], _spot(r["位置说明"]), r.get("带到点位", ""), r.get("营业时间", ""), extra, self._ok(r))
 
     def _add_promo(self, r):
         value, kind = r.get("优惠值") or "0", r.get("优惠方式") or ""
@@ -223,6 +231,18 @@ class KB:
             if d:
                 _day(d)
         self.promos[p.code] = p
+
+    def _add_say(self, r):
+        self.say[r["词"]] = r["读法"]
+
+    def _check_say(self, extra):
+        from .speech.read import unread
+
+        spoken = [i.name for i in self.items.values() if i.on] + [p.get("name", "") for p in self.points.values()] + [p.name for p in self.promos.values()]
+        spoken += [t for g in (self.faqs, self.facilities, self.merchants) for f in g.values() for t in ((f.text,) if g is self.faqs else (f.key, f.text))]
+        lack = list(dict.fromkeys(w for t in spoken for w in unread(t, {**extra, **self.say})))
+        if lack:
+            self.issues.append(f"这些英文没有读法，机器人会逐个字母念，请在“读法”表里补中文念法：{'、'.join(lack[:12])}")
 
     @staticmethod
     def _ok(r) -> bool:

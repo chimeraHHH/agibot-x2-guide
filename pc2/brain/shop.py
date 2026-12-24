@@ -46,6 +46,8 @@ class Result:
 
 def size_fits(item, size: str | None) -> bool:
     """顾客报的是衣服码时不拿去卡鞋子，反之亦然。"""
+    if size == "均码":
+        return size in item.sizes
     return bool(size) and (item.group == SHOE) == size[:2].isdigit() and item.group not in ONE
 
 

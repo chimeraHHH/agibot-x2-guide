@@ -37,6 +37,8 @@ def merit(nlu, m, expect=None) -> float:
     v += 0.8 * bool(m.ordinal or m.ref or m.qty or m.dontcare)
     if m.yes or m.no:
         v += 2.0 if expect else 0.8
+    elif m.soft and expect:
+        v += 1.2
     known = nlu.explained(m.text)
     odd = sum(1 for i, c in enumerate(m.text) if i not in known and c not in _FILL)
     return v - 0.45 * odd - 0.3 * len(m.fixes)

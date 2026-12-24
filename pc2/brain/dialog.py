@@ -10,6 +10,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
+from . import answer
 from . import lexicon as L
 from .nlu import Meaning
 from .shop import ONE, SHOE, Shop, size_fits, suggest_size
@@ -81,7 +82,11 @@ class Dialog:
     def hear(self, raw: str) -> Reply:
         m = self.kb.nlu.parse(raw)
         self.turns += 1
+        asked = self.expect
         reply = self._route(m)
+        if reply.kind == "unknown" and asked and not asked.get("again") and self._again(asked):
+            self.expect = {**asked, "again": True}
+            reply.text = "不好意思没听清。" + self._again(asked)
         e = self.expect
         if e and e.get("kind") in ("guide", "tour") and not self.reach(e["point"] if e["kind"] == "guide" else e["stops"][0]):
             reply = self._stay(reply)
@@ -170,6 +175,8 @@ class Dialog:
         item = self._pick(m)
         if item and m.has(*ASPECT):
             return self._about(m, item)
+        if not item and self.offers and m.has("intro") and not (m.has("price", "stock", "material", "care", "recommend") or m.slots.get("category")):
+            return self._after_yes()  # “介绍一下”：先讲第一款
         shoe_size = m.has("size") and L.group_of((m.slots.get("category") or [""])[0]) == SHOE
         if not item and m.has(*ASPECT) and not m.has("recommend", "more", "cheaper", "intro") and "body" not in m.slots and not shoe_size:
             r = self._which(m)
@@ -214,85 +221,202 @@ class Dialog:
     def _expected(self, m: Meaning) -> Reply | None:
         e, kind = self.expect, self.expect["kind"]
         self.expect = None
-        if kind == "guide":
-            if m.yes or m.has("go_on") or (m.has("guide") and not m.places and not self._prefs(m) and not m.skus):
-                return self._go(e)
-            if m.no or m.has("cancel_guide"):
-                return Reply(f"好的，那就不带了。{e.get('say', '')}您慢慢看，需要时叫我。", "declined", "位置导引")
-        elif kind == "tour":
-            if m.yes or m.has("go_on", "guide"):
-                return Reply("好的，请跟在我后面，想停就说停一下。", "go", "路线推荐").act("tour", stops=e["stops"])
-            drop = [p for p in e["stops"] if p in m.places or any(L.group_of(c) in e["about"].get(p, ()) for c in m.slots.get("category", ()))]
-            if m.slots.get("no_category") or (drop and (m.no or m.has("remove") or re.search(r"不(?:看|去|要|想)", m.text))):
-                m.slots.setdefault("no_category", []).extend(g for p in drop for g in e["about"].get(p, ()))
-                m.slots.pop("category", None)
-                r = self._tour(m)
-                r.text = "好的，去掉了。" + r.text
-                return r
-            if m.no:
-                return Reply("没问题。您想直接看哪一类，外套、裙子还是鞋包？", "declined", "路线推荐")
-        elif kind == "size":
-            i = self.kb.items[e["sku"]]
-            size = next((x for x in m.slots.get("sizes", ()) if size_fits(i, x)), None) or self._from_body(m, i)
-            if size:
-                for x in m.slots.get("sizes", ()):  # “M码，鞋子38”一次说全
-                    self.sizes["shoe" if x[:2].isdigit() else "wear"] = x
-                return self._add(e["sku"], size, e["qty"], e.get("rest"))
-            if m.no and re.search(r"不要|算了|没有", m.text):
-                rest = e.get("rest")
-                if rest:
-                    return self._add(rest[0], None, 1, rest[1:])
-                return self._cart_say(f"{i.name}先不要。") if self.cart else Reply("好的，先不要了。您再看看别的。", "declined", "下单")
-            if m.dontcare or m.yes or m.no:
-                self.expect = e
-                if i.group == SHOE:
-                    return Reply(f"{self.shop.stock_say(i)}，按您平时的鞋码说就行，比如三十八。", "ask_size", "尺码")
-                return Reply(f"{self.shop.stock_say(i)}。不确定的话，告诉我身高和体重，我帮您估一个码。", "ask_size", "尺码")
-        elif kind == "confirm":
-            if m.yes or m.has("order", "pay") and not m.skus and not m.slots:
-                return self._submit()
-            if m.no and not m.has("remove", "change"):
-                return Reply("好的，先不下单。要改尺码、换款，还是先再看看？", "declined", "下单")
-        elif kind == "more_or_order":
-            if m.yes or m.no or m.has("pay", "order") and not (m.skus or m.ordinal or m.slots.get("category")):
-                return self._confirm()
-        elif kind == "which":
-            hits = [self.kb.items[x] for x in e["skus"]]
-            colors = m.slots.get("color")
-            left = [i for i in hits if colors and set(i.colors) & set(colors)] or [i for i in hits if i.sku in m.skus]
-            if m.ordinal and 0 < m.ordinal <= len(hits):
-                left = [hits[m.ordinal - 1]]
-            elif m.ref in ("cheap", "dear"):
-                left = [(min if m.ref == "cheap" else max)(hits, key=lambda i: i.now)]
-            if left:
-                asked = Meaning(m.raw, m.text, intents=[x for x in e["ask"] if x not in m.intents] + m.intents, slots={k: v for k, v in {**e["slots"], **m.slots}.items() if k in ("size", "sizes", "material", "body")}, skus=[left[0].sku])
-                self.offers, self.focus = [i.sku for i in left], left[0].sku
-                return self._order(asked) if asked.has("order") else self._about(asked, left[0])
-        elif kind == "style":
-            return self._style_step(m, e)
-        elif kind == "staff":
-            if m.yes:
-                return self._staff(m, e.get("why", "顾客需要人工"))
-            if m.no:
-                return Reply("好的，那您有别的想了解的直接问我。", "declined", "转人工")
-        elif kind == "issue":
-            return self._ticket(e["issue"], f"{e['detail']}；补充：{m.raw}")
-        elif kind == "transfer":
-            if m.yes:
-                i = self.kb.items[e["sku"]]
-                return Reply(f"好的，我请店员帮您查{i.name}{e['size']}码的调货，马上过来跟您确认。", "ticket", "调货").act("ticket", kind="调货", detail=f"{i.sku} {i.name} {e['size']}码")
-            if m.no:
-                return Reply("好的。要不要看看相近的款？", "declined", "调货")
-        elif kind == "ask":
-            # 刚问过偏好：把“随便、不知道”当作不限制
-            aside = m.ordinal or m.ref or m.skus or m.has("price", "stock", "material", "care", "why", "order", "guide", "where", "fitting", "compare", "match", "staff", "coupon", "tour", "change", "hours", "bye", "style_test")
-            if not aside and (m.yes or m.no or m.dontcare or self._prefs(m) or "body" in m.slots):
-                if "body" in m.slots and not m.slots.get("size"):
-                    size = suggest_size(**self._body(m))
-                    if size:
-                        m.slots["size"] = size
-                return self._recommend(m, asked=True)
+        said = answer.read(kind, m)
+        return getattr(self, "_on_" + kind)(m, e, said)
+
+    def _on_guide(self, m, e, said):
+        if said == "yes" or m.has("go_on") or (m.has("guide") and not m.places and not self._prefs(m) and not m.skus and said != "no"):
+            return self._go(e)
+        if said == "no" or m.has("cancel_guide"):
+            return Reply(f"好的，那就不带了。{e.get('say', '')}您慢慢看，需要时叫我。", "declined", "位置导引")
         return None
+
+    def _on_tour(self, m, e, said):
+        if re.search(r"先(?:看|去|逛|到)", m.text) and (m.slots.get("category") or m.places):
+            r = self._tour(m, first=True)
+            r.text = "好的，" + r.text
+            return r
+        drop = [p for p in e["stops"] if p in m.places or any(L.group_of(c) in e["about"].get(p, ()) for c in m.slots.get("category", ()))]
+        if m.slots.get("no_category") or (drop and (m.no or m.has("remove") or re.search(r"不(?:看|去|要|想)", m.text))):
+            m.slots.setdefault("no_category", []).extend(g for p in drop for g in e["about"].get(p, ()))
+            m.slots.pop("category", None)
+            r = self._tour(m)
+            r.text = "好的，去掉了。" + r.text
+            return r
+        if said == "yes" or m.has("go_on", "guide"):
+            return Reply("好的，请跟在我后面，想停就说停一下。", "go", "路线推荐").act("tour", stops=e["stops"])
+        if said == "no":
+            return Reply("没问题。您想直接看哪一类，外套、裙子还是鞋包？", "declined", "路线推荐")
+        return None
+
+    def _on_size(self, m, e, said):
+        i = self.kb.items[e["sku"]]
+        size = next((x for x in m.slots.get("sizes", ()) if size_fits(i, x)), None) or self._from_body(m, i) or self._size_word(m, i, said)
+        if size:
+            for x in m.slots.get("sizes", ()):  # “M码，鞋子38”一次说全
+                self.sizes["shoe" if x[:2].isdigit() else "wear"] = x
+            return self._add(e["sku"], size, e["qty"], e.get("rest"))
+        if m.slots.get("size"):
+            self.expect = e
+            return Reply(f"这款没有{SIZE_SAY(m.slots['size'])}，{self.shop.stock_say(i)}，您要哪个码？", "ask_size", "尺码", [i.sku])
+        if m.no and re.search(r"不要|算了|没有", m.text):
+            rest = e.get("rest")
+            if rest:
+                return self._add(rest[0], None, 1, rest[1:])
+            return self._cart_say(f"{i.name}先不要。") if self.cart else Reply("好的，先不要了。您再看看别的。", "declined", "下单")
+        if said or m.dontcare or m.yes or m.no:
+            self.expect = e
+            stock = self.shop.stock_say(i)
+            if said in ("list", "bigger", "smaller"):
+                return Reply(f"{i.name}{stock}，您要哪个码？", "ask_size", "尺码", [i.sku])
+            if i.group == SHOE:
+                return Reply(f"{stock}，按您平时的鞋码说就行，比如三十八。", "ask_size", "尺码")
+            return Reply(f"{stock}。不确定的话，告诉我身高和体重，我帮您估一个码。", "ask_size", "尺码")
+        return None
+
+    def _size_word(self, m, i, said):
+        """“最大的”“大一点的”，以及拿鞋码、号型报衣服码的说法。"""
+        left = [s for s in i.sizes if self.shop.stock(i.sku, s) != 0]
+        if said in ("max", "min") and left:
+            return left[-1 if said == "max" else 0]
+        now = self._known_size(i)
+        if said in ("bigger", "smaller") and now in i.sizes:
+            ladder = list(i.sizes)
+            n = ladder.index(now) + (1 if said == "bigger" else -1)
+            return ladder[n] if 0 <= n < len(ladder) else None
+        word = re.fullmatch(r"(?:我要|要|拿|穿|来)?(加加大|特大|加大|加小|特小|大|中|小)(?:码|号|的)*(?:吧|啊|呀)?", m.text)
+        if word and i.group != SHOE:
+            size = {"加加大": "XXL", "特大": "XL", "加大": "XL", "加小": "XS", "特小": "XS", "大": "L", "中": "M", "小": "S"}[word[1]]
+            return size if size in i.sizes else None
+        if i.group not in (SHOE, *ONE):
+            got = re.search(r"(?<!\d)(155|160|165|170|175|3[4-9]|4[0-4])(?!\d)", f"{m.slots.get('size', '')} {m.text}")
+            size = {"34": "XS", "36": "S", "38": "M", "40": "L", "42": "XL", "44": "XXL", "155": "S", "160": "M", "165": "L", "170": "XL", "175": "XXL"}.get(got[1]) if got else None
+            return size if size in i.sizes else None
+        return None
+
+    def _on_confirm(self, m, e, said):
+        r = self._fix_size(m)
+        if r:
+            return r
+        if said == "quit":
+            return self._cancel_order(m)
+        if said == "hold":
+            return self._hold()
+        if said == "no" and not m.has("remove", "change"):
+            return Reply("好的，先不下单。要改尺码、换款，还是先再看看？", "declined", "下单")
+        if said == "yes" or m.has("order", "pay") and not m.skus and not m.slots:
+            return self._submit()
+        return None
+
+    def _on_more_or_order(self, m, e, said):
+        r = self._fix_size(m)
+        if r:
+            return r
+        if said == "quit":
+            return self._cancel_order(m)
+        if said == "hold":
+            return self._hold()
+        if said == "done" or m.yes or m.no or m.has("pay", "order") and not (m.skus or m.ordinal or m.slots.get("category")):
+            return self._confirm()
+        return None
+
+    def _fix_size(self, m):
+        """核对清单时只说了一个码或颜色，是要改刚才那件。"""
+        if (m.slots.get("size") or m.slots.get("color")) and not (m.skus or m.slots.get("category") or m.has("recommend", "more", "stock", "price")):
+            return self._change(m)
+        return None
+
+    def _hold(self):
+        return Reply("好的，不着急，清单给您留着。想好了说下单就行。", "wait", "下单").act("ease")
+
+    def _on_which(self, m, e, said):
+        hits = [self.kb.items[x] for x in e["skus"]]
+        colors = m.slots.get("color")
+        left = [i for i in hits if colors and set(i.colors) & set(colors)] or [i for i in hits if i.sku in m.skus]
+        ref = m.ref if m.ref in ("cheap", "dear") else said
+        if m.ordinal and 0 < m.ordinal <= len(hits):
+            left = [hits[m.ordinal - 1]]
+        elif ref in ("cheap", "dear"):
+            left = [(min if ref == "cheap" else max)(hits, key=lambda i: i.now)]
+        elif not left and (said in ("first", "last") or m.ordinal == -1):
+            left = [hits[-1 if said == "last" or m.ordinal == -1 else 0]]
+        if not left:
+            return None
+        asked = Meaning(m.raw, m.text, intents=[x for x in e["ask"] if x not in m.intents] + m.intents, slots={k: v for k, v in {**e["slots"], **m.slots}.items() if k in ("size", "sizes", "material", "body")}, skus=[left[0].sku])
+        self.offers, self.focus = [i.sku for i in left], left[0].sku
+        return self._order(asked) if asked.has("order") else self._about(asked, left[0])
+
+    def _on_style(self, m, e, said):
+        return self._style_step(m, e, said)
+
+    def _on_staff(self, m, e, said):
+        if said == "yes":
+            return self._staff(m, e.get("why", "顾客需要人工"))
+        if said == "no":
+            return Reply("好的，那您有别的想了解的直接问我。", "declined", "转人工")
+        return None
+
+    def _on_issue(self, m, e, said):
+        return self._ticket(e["issue"], f"{e['detail']}；补充：{m.raw}")
+
+    def _on_transfer(self, m, e, said):
+        if said == "yes":
+            return self._transfer(e)
+        if said == "no":
+            return Reply("好的。要不要看看相近的款？", "declined", "调货")
+        return None
+
+    def _transfer(self, e):
+        i = self.kb.items[e["sku"]]
+        return Reply(f"好的，我请店员帮您查{i.name}{e['size']}码的调货，马上过来跟您确认。", "ticket", "调货").act("ticket", kind="调货", detail=f"{i.sku} {i.name} {e['size']}码")
+
+    def _on_alt(self, m, e, said):
+        """刚说了缺货并推荐了另一款：看这款，还是等原来那款。"""
+        if said == "transfer":
+            return self._transfer(e)
+        if said == "no":
+            return Reply("好的。您先慢慢看，有需要随时叫我。", "ok", "确认")
+        if said == "yes":
+            i = self.kb.items[e["alt"]]
+            return self._guide(Meaning("", ""), i) if i.spot not in ("", self.here) else self._about(Meaning("", ""), i)
+        return None
+
+    _ASK = {"size": "您平时穿什么码？比如M码，说身高体重也行。", "budget": "您大概什么预算，比如一千以内？说什么场合穿也行。", "what": "衣服、裙子、鞋子还是包，您先想看哪样？", "shoe": "您平时穿多大的鞋码？比如三十七。"}
+
+    def _on_ask(self, m, e, said):
+        """刚问过偏好：把“随便、不知道”当作不限制。"""
+        if m.ordinal or m.ref or m.skus or m.has("price", "stock", "material", "care", "why", "order", "guide", "where", "fitting", "compare", "match", "staff", "coupon", "tour", "change", "hours", "bye", "style_test"):
+            return None
+        if said == "free":
+            m.slots["budget"] = {}
+        elif said == "no":
+            return Reply("好的，您先看看。想了解哪款，直接跟我说就行。", "ok", "确认")
+        elif said == "yes" and e.get("of") and not e.get("again") and not self._prefs(m):
+            self.expect = {**e, "again": True}
+            return Reply(self._ASK[e["of"]], "clarify", "商品推荐")
+        if said or m.dontcare or self._prefs(m) or "body" in m.slots:
+            if "body" in m.slots and not m.slots.get("size"):
+                size = suggest_size(**self._body(m))
+                if size:
+                    m.slots["size"] = size
+            return self._recommend(m, asked=True)
+        return None
+
+    def _again(self, e) -> str:
+        """没听清回答时，把刚才的问题换个更好答的问法再问一次。"""
+        kind = e["kind"]
+        if kind == "guide":
+            return f"要我带您去{self.kb.place_name(e['point'])}吗？说好，或者说不用。"
+        if kind == "size":
+            i = self.kb.items[e["sku"]]
+            return f"{i.name}{self.shop.stock_say(i)}，您要哪个码？"
+        if kind == "ask":
+            return self._ASK.get(e.get("of"), "您可以说颜色、预算，或者什么场合穿。")
+        return {
+            "tour": "要我带您走一圈吗？说好，或者说不用。", "confirm": "这一单要下吗？说确认，或者说不要。", "more_or_order": "还要看别的吗？说就这些，我就给您下单。",
+            "staff": "要我叫店员过来吗？说好，或者说不用。", "transfer": "要请店员帮您查调货吗？说好，或者说不用。", "which": "您说的是哪一款？说颜色，或者说第几款。",
+            "alt": "想看刚说的这款，还是请店员调货？",
+        }.get(kind, "")
 
     # ================= 商品定位 =================
     def _pick(self, m: Meaning):
@@ -307,6 +431,8 @@ class Dialog:
             if colors:
                 near = [s for s in near if set(items[s].colors) & set(colors)] or near
             return items[near[0]] if near else None
+        if not self.offers and self.focus and m.ordinal in (1, -1):
+            return items[self.focus]
         if self.offers and m.ordinal:
             n = len(self.offers) if m.ordinal == -1 else m.ordinal
             return items[self.offers[n - 1]] if n <= len(self.offers) else None
@@ -453,9 +579,14 @@ class Dialog:
             gap = "价格一样" if not diff else f"{'便宜' if diff < 0 else '贵'}{yuan(abs(diff))}"
             self.offers, self.focus = [a.sku], a.sku
             self.seen.append(a.sku)
+            self.expect = {"kind": "alt", "sku": i.sku, "size": size, "alt": a.sku}
             return Reply(f"{lead}。可以看看{a.name}，{yuan(a.now)}，{size}码有货，同样{same or '好搭'}，{gap}。想看这款，还是让店员帮您调货？", "substitute", "缺货替代", [a.sku])
         self.expect = {"kind": "transfer", "sku": i.sku, "size": size}
         return Reply(f"{lead}。需要我请店员帮您查一下调货吗？", "out", "库存", [i.sku])
+
+    @staticmethod
+    def _gone(i, size):
+        return f"{i.name}{SIZE_SAY(size)}暂时没有了" if size in i.sizes else f"{i.name}没有{SIZE_SAY(size)}"
 
     # ---- 尺码 ----
     @staticmethod
@@ -478,17 +609,17 @@ class Dialog:
             self.want["size"] = size
             loose = "版型偏宽松，喜欢利落可以小一码。" if "宽松" in i.tags.get("fit", ()) else ""
             return f"按您的身高体重，建议先试{size}码。{loose}{self.shop.stock_say(i, size)}，最终以试穿为准"
-        self.expect = {"kind": "ask"}
+        self.expect = {"kind": "ask", "of": "size"}
         return "告诉我身高和体重，我帮您估一个码，比如一米六、一百零五斤"
 
     def _size_advice(self, m):
         size = suggest_size(**self._body(m)) if "body" in m.slots else None
         if not size and m.slots.get("category") and L.group_of(m.slots["category"][0]) == SHOE:
             self._merge(m)
-            self.expect = {"kind": "ask"}
+            self.expect = {"kind": "ask", "of": "shoe"}
             return Reply("鞋子按您平时的鞋码选就行，每个人脚型不同，最好现场试一下。您平时穿多大码？", "ask_size", "尺码")
         if not size:
-            self.expect = {"kind": "ask"}
+            self.expect = {"kind": "ask", "of": "size"}
             return Reply("告诉我身高和体重，我帮您估一个码，比如一米六、一百零五斤。", "ask_size", "尺码")
         self.want["size"] = self.sizes["wear"] = size
         if self.want.get("category") or self.want.get("occasion") or self._prefs(m):
@@ -497,7 +628,7 @@ class Dialog:
             r.text = f"按您的身高体重，衣服建议先试{size}码。" + r.text
             r.topic = "尺码"
             return r
-        self.expect = {"kind": "ask"}
+        self.expect = {"kind": "ask", "of": "what"}
         return Reply(f"按您的身高体重，衣服建议先试{size}码，最终以试穿为准。您想看外套、裙子还是裤子？", "size", "尺码")
 
     # ================= 推荐 =================
@@ -550,7 +681,7 @@ class Dialog:
         if not w.get("category"):
             if not asked and not set(known) - {"budget", "size"} and "what" not in self.asked:
                 self.asked.add("what")
-                self.expect = {"kind": "ask"}
+                self.expect = {"kind": "ask", "of": "what"}
                 tail = f"预算{w['budget']['max']}元以内记下了。" if w.get("budget", {}).get("max") else ""
                 return Reply(f"{tail}您想看衣服、裙子、鞋子还是包？也可以告诉我什么场合穿。", "clarify", "商品推荐")
         fresh = m.has("more", "pricier")
@@ -659,11 +790,11 @@ class Dialog:
         wearable = top.group not in (SHOE, *ONE)
         if wearable and not w.get("size") and "size" not in self.asked:
             self.asked.add("size")
-            self.expect = {"kind": "ask"}
+            self.expect = {"kind": "ask", "of": "size"}
             return "您平时穿什么码？我帮您查有没有货。"
         if not w.get("budget") and not w.get("occasion") and "budget" not in self.asked:
             self.asked.add("budget")
-            self.expect = {"kind": "ask"}
+            self.expect = {"kind": "ask", "of": "budget"}
             return "您大概的预算，或者准备什么场合穿？我可以挑得更准。"
         spots = {p.item.spot for p in r.picks if p.item.spot}
         if len(spots) == 1 and self.here not in spots:
@@ -878,7 +1009,7 @@ class Dialog:
                 return Reply(f"{join(cats)}在{p['name']}，{p.get('say', '')}。要我带您过去吗？", "where", "位置导引")
         if self.offers:
             return self._need_item(m)
-        name = re.sub(r"请问|你们|这里|这边|商场|里面|附近|有没有|有|在|是|哪里|哪儿|哪边|哪个|哪|[几二三四五六七八九]楼|什么地方|怎么走|怎么去|位置|的|吗|啊|呢|一下|我想|我要|想去|要去|去|找|到|往|走|多远", "", m.text)
+        name = re.sub(r"请问|可以|能不能|能|你们|这里|这边|商场|里面|附近|有没有|有|在|是|哪里|哪儿|哪边|哪个|哪|[几二三四五六七八九]楼|什么地方|怎么走|怎么去|位置|的|吗|啊|呢|一下|我想|我要|想去|要去|去|找|到|往|走|多远", "", m.text)
         if 2 <= len(name) <= 6 and not re.search(r"[|a-z\d]", name):
             self.expect = {"kind": "staff", "why": f"询问{name}"}
             return Reply(f"{name}的位置我手上没有确认过的资料，不想给您指错路。要我请店员来告诉您吗？", "no_data", "设施位置")
@@ -888,6 +1019,10 @@ class Dialog:
         items = [i for i in self.kb.on_sale() if i.spot == pid]
         if items:
             tops = sorted(items, key=lambda i: -i.rank)[:2]
+            groups = {i.group for i in items}
+            if not {L.group_of(c) for c in self.want.get("category", ())} & groups:  # 站在鞋区问“有什么推荐”，说的就是鞋
+                self.want = {**{k: v for k, v in self.want.items() if k in KEEP_ON_SWITCH}, "category": sorted(groups)}
+            self.offers, self.focus = [i.sku for i in tops], tops[0].sku if len(tops) == 1 else None
             return f"主推的有{join([i.name for i in tops])}，想了解哪一款？"
         return "有需要随时叫我。"
 
@@ -930,8 +1065,8 @@ class Dialog:
         return Reply(f"{p['name']}到了。{self._at_point(point)}", "arrived", "带路", gesture="show")
 
     # ---- 逛店路线 ----
-    def _tour(self, m) -> Reply:
-        """按偏好挑 2-4 个区域，再按走动最少排序，并带上顺路的商户。"""
+    def _tour(self, m, first=False) -> Reply:
+        """按偏好挑 2-4 个区域，再按走动最少排序，并带上顺路的商户。first：顾客指定先看哪一类。"""
         self._merge(m)
         w = {k: v for k, v in self.want.items() if k not in ("category", "narrow")}
         score, about = {}, {}
@@ -944,7 +1079,8 @@ class Dialog:
         stops = sorted(score, key=lambda p: -score[p])[:3]
         if not stops:
             return Reply("您想看哪一类，外套、裙子还是鞋包？我带您过去。", "clarify", "路线推荐")
-        stops = self._shortest(stops)
+        lead = next((p for p in score if p in m.places or self.want.get("category") and {L.group_of(c) for c in self.want["category"]} & about[p]), None) if first else None
+        stops = [lead, *self._shortest([p for p in stops if p != lead][:2], lead)] if lead else self._shortest(stops)
         names = join([self.kb.place_name(p) for p in stops], "，最后到")
         why = []
         if self.want.get("occasion"):
@@ -955,13 +1091,13 @@ class Dialog:
         self.expect = {"kind": "tour", "stops": stops, "about": {k: sorted(v) for k, v in about.items()}}
         return Reply(f"{lead}建议先看{names}，走下来大概三五分钟。{tail}要我带您走一圈吗？不想看哪个区可以告诉我。", "tour", "路线推荐", gesture="show")
 
-    def _shortest(self, stops):
-        """点位很少，直接枚举顺序取总直线距离最短。"""
+    def _shortest(self, stops, start=None):
+        """点位很少，直接枚举顺序取总直线距离最短。start：从哪个点位开始算。"""
         from itertools import permutations
         from math import hypot
 
         pts = self.kb.points
-        here = pts.get(self.here) or next(iter(pts.values()))
+        here = pts.get(start or self.here) or next(iter(pts.values()))
 
         def cost(order):
             path = [here, *(pts[p] for p in order)]
@@ -1095,8 +1231,7 @@ class Dialog:
         already = sum(c.qty for c in self.cart if c.sku == sku and c.size == size)
         if have is not None and have < qty + already:
             if have == 0:
-                r = self._short(i, size, f"{i.name}{size}码暂时没有了")
-                return r
+                return self._short(i, size, self._gone(i, size))
             return Reply(f"{i.name}{size}码只剩{have}件，要按{have}件记吗？可以说改成{have}件。", "short", "下单", [sku])
         line = next((c for c in self.cart if c.sku == sku and c.size == size), None)
         if line:
@@ -1216,15 +1351,19 @@ class Dialog:
                 size = ladder[n] if 0 <= n < len(ladder) else None
                 if size is None:
                     return Reply(f"{i.name}没有更{step[1] or step[2]}的码了，有{join(ladder)}。", "size", "尺码", [sku])
-        n = re.search(r"(?:改成|换成|数量改)([一两二三四五六七八九\d])件", m.text)
+        n = re.search(r"(?:改成|改为|换成|变成|数量改)([一两二三四五六七八九\d])(?:件|双|个|条)", m.text)
         if n and line:
             from .text import count
 
-            line.qty = count(n[1])
+            want, have = count(n[1]), self.shop.stock(sku, line.size)
+            if have is not None and want > have:
+                self.expect = {"kind": "more_or_order"}
+                return Reply(f"{self._line_say(line)}只剩{have}件，先按{line.qty}件记着。要改几件跟我说。", "short", "修改订单", [sku])
+            line.qty = want
             return self._confirm()
         if size and size_fits(i, size):
             if self.shop.stock(sku, size) == 0:
-                return self._short(i, size, f"{i.name}{size}码暂时没有了")
+                return self._short(i, size, self._gone(i, size))
             self.want["size"] = size
             if line:
                 line.size = size
@@ -1256,7 +1395,7 @@ class Dialog:
             size = m.slots.get("size") or self.want.get("size")
             self.focus = i.sku
             if i.group == SHOE and not (size and size_fits(i, size)):
-                self.expect = {"kind": "ask"}
+                self.expect = {"kind": "ask", "of": "shoe"}
                 return Reply(f"{i.name}可以现场试。您穿多大码？{self.shop.stock_say(i)}。", "ask_size", "试衣", [i.sku])
             text = f"{i.name}可以现场试，我请店员拿{size + '码' if i.group == SHOE else ''}给您，旁边沙发可以坐着试。"
             return Reply(text, "ticket", "试衣", [i.sku]).act("ticket", kind="试穿取货", detail=f"{i.sku} {i.name} {size or ''}", place=self.here)
@@ -1267,7 +1406,7 @@ class Dialog:
             self.focus = i.sku
             size = m.slots.get("size") or self.want.get("size") or self._from_body(m, i)
             if size and size_fits(i, size) and self.shop.stock(i.sku, size) == 0:
-                return self._short(i, size, f"{i.name}{size}码暂时没有了")
+                return self._short(i, size, self._gone(i, size))
             tag = f"{size}码" if size and size_fits(i, size) else ""
             r.text = f"好的，我请店员把{i.name}{tag}送到试衣间。"
             r.act("ticket", kind="试衣取货", detail=f"{i.sku} {i.name} {tag}", place=pid)
@@ -1314,29 +1453,30 @@ class Dialog:
         self.expect = {"kind": "style", "step": 0}
         return Reply("好呀，三个问题，三十秒测出您的穿搭风格。" + self._STYLE[0][0], "style", "风格测试", mood="happy", gesture="cheer")
 
-    def _style_step(self, m, e) -> Reply | None:
+    def _style_step(self, m, e, said="") -> Reply | None:
         step = e["step"]
-        if m.has("staff", "bye", "stop") or (m.no and len(m.text) <= 4):
+        if m.has("staff", "bye"):
             return None
-        answer = None
-        if m.dontcare or m.yes:
-            answer = next(iter(self._STYLE[step][1].values()))
-        for words, value in self._STYLE[step][1].items():
-            if any(w in m.text for w in words.split()):
-                answer = value
-                break
-        if answer is None:
+        if said == "quit" or m.no:
+            return Reply("好的，不测了。想看什么、想去哪里，直接跟我说。", "ok", "风格测试")
+        options = list(self._STYLE[step][1].values())
+        pick = options[int(said) - 1] if said in ("1", "2", "3") else None
+        if pick is None:
+            pick = next((v for words, v in self._STYLE[step][1].items() if any(w in m.text for w in words.split() if w not in "第一第二第三")), None)
+        if pick is None and (m.dontcare or m.yes):
+            pick = options[0]
+        if pick is None:
             if e.get("again"):
-                answer = next(iter(self._STYLE[step][1].values()))
+                pick = options[0]
             else:
                 self.expect = {**e, "again": True}
                 return Reply("说一、二或三就行。" + self._STYLE[step][0].split("：")[1], "style", "风格测试")
-        for k, v in answer.items():
+        for k, v in pick.items():
             self.test[k] = list(dict.fromkeys([*self.test.get(k, []), *v]))
         if step + 1 < len(self._STYLE):
             self.expect = {"kind": "style", "step": step + 1}
             return Reply("好的。" + self._STYLE[step + 1][0], "style", "风格测试")
-        return self._style_result(next(iter(answer)))
+        return self._style_result(next(iter(pick)))
 
     def _style_result(self, last) -> Reply:
         color = self.test.get("color", ["黑色"])[0]
@@ -1401,7 +1541,10 @@ class Dialog:
         if self.focus and self.kb.items[self.focus].spot not in ("", self.here):
             return self._guide(Meaning("", ""), self.kb.items[self.focus])
         if self.offers:
-            return Reply("想看哪一款？说第一款或第二款就行。", "clarify", "商品推荐", self.offers)
+            i = self.kb.items[self.offers[0]]
+            r = self._about(Meaning("", ""), i)
+            r.text = ("先说第一款，" if len(self.offers) > 1 else "") + r.text
+            return r
         return Reply("好的。您想看衣服、问路，还是找店员？", "clarify", "确认")
 
     def _unknown(self, m) -> Reply:
@@ -1409,6 +1552,10 @@ class Dialog:
             self.expect = {"kind": "staff", "why": f"机器人没听懂：{m.raw}"}
             return Reply("这个我答不准，不想误导您。要我叫店员过来吗？", "unknown", "未识别")
         return Reply("不好意思，我没听明白。您可以说想买什么、想去哪里，比如，推荐一件外套，或者，试衣间在哪。", "unknown", "未识别")
+
+
+def SIZE_SAY(size):
+    return size if size.endswith("码") else f"{size}码"
 
 
 def TAG(occasion):

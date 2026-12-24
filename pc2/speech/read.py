@@ -8,6 +8,12 @@ D = "零一二三四五六七八九"
 # 尺码按门店里最常见的说法念，中文音色念字母不稳定
 SIZE = {"XS": "加小", "S": "小", "M": "中", "L": "大", "XL": "加大", "XXL": "加加大", "XXXL": "三个加大", "F": "均"}
 LETTER = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "诶 必 西 弟 易 艾弗 吉 艾尺 爱 杰 开 艾欧 艾姆 恩 欧 皮 酷 阿 艾斯 替 优 微 达不留 艾克斯 歪 贼".split()))
+# 合成模型念不出英文单词，会整个跳过，所以常用的都给中文读法；店方资料的“读法”表可以改和补
+WORDS = {
+    "ANNA ABIGAL": "安娜艾比盖尔", "URBAN REVIVO": "优阿", "HEYTEA": "喜茶", "APPLE PAY": "苹果支付", "POLO": "波罗", "OVERSIZE": "宽松版", "VINTAGE": "复古", "TENCEL": "天丝",
+    "LOGO": "标志", "ONLY": "昂利", "ZARA": "飒拉", "MUJI": "无印良品", "UNIQLO": "优衣库", "STARBUCKS": "星巴克", "KFC": "肯德基", "WIFI": "无线网", "WI-FI": "无线网", "SALE": "特价",
+    "SHOW": "秀", "PLUS": "加大", "FREE": "均", "SIZE": "尺码", "COACH": "蔻驰", "NIKE": "耐克", "ADIDAS": "阿迪达斯", "SPA": "水疗", "AMOLED": "屏", "APP": "应用", "CBD": "西必弟", "OK": "欧开",
+}
 MEASURE = "件条双款套个位米元块天次层只顶副对种折百千万人排间步分秒小时岁楼"
 
 
@@ -51,11 +57,22 @@ def _num(m):
     return text + ("点" + digits(frac[1:]) if frac else "") + after
 
 
+def _known(text, names):
+    table = {**WORDS, **{k.upper(): v for k, v in (names or {}).items()}}
+    for k in sorted(table, key=len, reverse=True):
+        edge = ("(?<![A-Za-z])", "(?![A-Za-z])") if k.isascii() else ("", "")
+        text = re.sub(edge[0] + re.escape(k).replace(r"\ ", r"\s*") + edge[1], lambda _, k=k: table[k], text, flags=re.I)
+    return text
+
+
+def unread(text: str, names: dict | None = None) -> list[str]:
+    """没有读法的英文单词：机器人只能逐个字母念，要请店方补。"""
+    return list(dict.fromkeys(w for w in re.findall(r"[A-Za-z]{4,}", _known(text, names))))
+
+
 def reading(text: str, names: dict | None = None) -> str:
     """names：品牌、款名等专有读法，来自门店资料。"""
-    for k in sorted(names or {}, key=len, reverse=True):
-        text = re.sub(re.escape(k), names[k], text, flags=re.I)
-    t = text
+    t = _known(text, names)
     t = re.sub(r"(取货码|订单号|优惠码|领券码|券码|验证码|编号|电话|手机号)([是为：:]?\s*)(\d{3,})", lambda m: m[1] + m[2] + "，" + digits(m[3], "，"), t)
     t = re.sub(r"(?<![A-Za-z0-9])([A-Za-z]{1,3})(\d{2,6})(?!\d)", lambda m: "".join(LETTER[c] for c in m[1].upper()) + digits(m[2]).replace("一", "幺") + "，", t)  # 款号逐位念
     t = re.sub(r"(\d{1,2})[:：](\d{2})", lambda m: integer(int(m[1])) + "点" + ("" if m[2] == "00" else ("零" if m[2][0] == "0" else "") + integer(int(m[2])) + "分"), t)
@@ -69,7 +86,7 @@ def reading(text: str, names: dict | None = None) -> str:
     t = re.sub(r"(?<!\d)([1-9])([1-9])折", lambda m: D[int(m[1])] + D[int(m[2])] + "折", t)
     t = re.sub(r"第(\d+)", lambda m: "第" + integer(int(m[1])), t)
     t = re.sub(r"(\d+)(\.\d+)?([一-鿿])?", _num, t)
-    t = re.sub(r"[A-Za-z]+", lambda m: "".join(LETTER[c] for c in m[0].upper()) if len(m[0]) <= 3 else m[0], t)
+    t = re.sub(r"[A-Za-z]+", lambda m: "".join(LETTER[c] for c in m[0].upper()), t)
     t = re.sub(r"[，、](?=[，。、！？；])", "", t)
     return re.sub(r"\s+", " ", t).strip()
 

@@ -25,7 +25,8 @@ class Speech:
         self.robot, self.clock, self.cfg = robot, clock, cfg
         self.events: deque = deque()
         log = lambda kind, **d: self.events.append({"type": "log", "kind": kind, "data": d})
-        names = json.dumps(site.get("say", {}), ensure_ascii=False)
+        self.read_as = dict(site.get("say", {}))
+        names = json.dumps(self.read_as, ensure_ascii=False)
         t = [str(cfg.get("threads", 3))]
         # 启动错开：官方要求站立时每秒新起的 ROS 节点不超过 2 个
         self.voice = Child("voice", py + ["pc2.speech.voice", "--models", str(models), "--store", str(home / "voice"), "--out", out, "--speed", str(cfg.get("speed", 1.08)), "--names", names, "--threads", *t], clock, log, env, 0.5, err=home / "logs/voice.log") if voice else None
@@ -38,6 +39,7 @@ class Speech:
         self.mic_ok = None
         self.info: dict = {}
         self.warm_texts: list = []
+        self.tuned: dict = {}
 
     # ---- 编排层接口 ----
     @property
@@ -76,10 +78,25 @@ class Speech:
         if self.voice and self.pending:
             self.voice.send(op="duck", on=on)
 
+    def names(self, table):
+        """专有名词的读法，资料更新后重新下发。"""
+        self.read_as = dict(table)
+        if self.voice and self.voice.ready:
+            self.voice.send(op="names", names=self.read_as)
+
     def warm(self, texts):
         self.warm_texts = list(texts)
         if self.voice and self.voice.ready:
             self.voice.send(op="warm", texts=self.warm_texts)
+
+    def tune(self, near=None, keep=None):
+        """现场调收音门槛；keep 给目录时把听力测试的声音存下来，给空字符串停止保存。"""
+        if near is not None:
+            self.tuned["near"] = float(near)
+        if keep is not None:
+            self.tuned["keep"] = str(keep)
+        if self.ears:
+            self.ears.send(op="tune", **self.tuned)
 
     def poll(self) -> list[dict]:
         now = self.clock()
@@ -119,6 +136,8 @@ class Speech:
             self.events.append({"type": "begin", "token": ev["token"], "wait": ev.get("wait")})
         elif kind == "ready":
             self.broken = 0
+            if self.read_as:
+                self.voice.send(op="names", names=self.read_as)
             if self.warm_texts:
                 self.voice.send(op="warm", texts=self.warm_texts)
         elif kind == "down":
@@ -143,6 +162,9 @@ class Speech:
             if ev["ok"] != self.mic_ok:
                 self.mic_ok = ev["ok"]
                 self.events.append({"type": "mic", "ok": ev["ok"]})
+        elif kind == "ready":
+            if self.tuned:  # 子进程重启后要重新告诉它
+                self.ears.send(op="tune", **self.tuned)
         elif kind == "down":
             self.mic_ok = None
         elif kind in ("heard", "log"):

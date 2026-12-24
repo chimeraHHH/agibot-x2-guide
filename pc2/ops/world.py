@@ -87,12 +87,17 @@ class World:
         p.mode, p.to = "leave", (p.x + distance * math.cos(self.body.yaw), p.y + distance * math.sin(self.body.yaw))
 
     # ---- 断电重启 ----
-    def power_cut(self, seconds=30.0):
-        """不做任何收尾，直接换一个进程。"""
+    def power_cut(self, seconds=30.0, whole=True):
+        """不做任何收尾，直接换一个进程。whole=False：只是程序没了，机体照旧把上一个任务走下去。"""
         self.led.db.close()
-        self.clock.advance(seconds)
         b = self.body
-        b.task, b.status, b.speed = None, 0, 0.0
+        if whole:
+            self.clock.advance(seconds)
+            b.task, b.status, b.speed = None, 0, 0.0
+        else:
+            for _ in range(round(seconds / STEP)):
+                self.clock.advance(STEP)
+                b.step(STEP)
         b.outbox.clear()
         self.robot, self.voice = SimRobot(b, self.site), SimVoice(b)
         self.led = Ledger(self.path, wall=self.clock.wall, rng=random.Random(9))

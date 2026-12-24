@@ -24,14 +24,15 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .. import kb as kbmod
 from ..ledger import STATE_NAME, day_start
-from .. import skills
+from .. import skills, tables
 from ..ops import doctor, report, stats
 
 HERE = Path(__file__).parent
 STAFF = {"order", "ticket", "pause", "resume", "stop", "go", "quiet", "open", "say", "volume", "locate", "stand", "stock", "coupon", "note", "finish", "ask", "place_ok", "setup", "skill"}
 PAGES = {"/": "app.html", "/board": "board.html", "/setup": "setup.html"}
 PARTS = {"/base.css": "text/css; charset=utf-8", "/base.js": "text/javascript; charset=utf-8"}
-SHEETS = {"店方资料.xlsx", "商品.csv", "问答.csv", "设施.csv", "商户.csv", "活动.csv", "读法.csv"}
+TEMPLATE = HERE.parents[1] / "docs/机器人/店方资料模板.xlsx"
+SHEETS = {"店方资料.xlsx", "商品.csv", "问答.csv", "设施.csv", "商户.csv", "活动.csv", "读法.csv", "库存.csv"}
 MAX_BODY = 8 << 20
 
 
@@ -162,11 +163,27 @@ class Web:
 
     # ---- 资料更新 ----
     def put_file(self, name, data):
-        if name not in SHEETS:
-            raise Denied(400, f"文件名要是：{'、'.join(sorted(SHEETS))}")
+        """文件叫什么都行，按内容认是哪张表，换成标准文件名存。"""
+        name = str(name)
+        if Path(name).suffix.lower() not in (".xlsx", ".xls", ".csv", ".txt") or name != Path(name).name or name.startswith("."):
+            raise Denied(400, "只收 Excel（.xlsx）或 CSV 文件")
         with self.lock:
+            inbox = self.home / "inbox"
+            shutil.rmtree(inbox, ignore_errors=True)
+            inbox.mkdir(parents=True)
+            p = inbox / name
+            p.write_bytes(data)
+            try:
+                want, rows = kbmod.sort_out(p)
+            except Exception as e:
+                shutil.rmtree(inbox, ignore_errors=True)
+                raise Denied(400, f"“{name[:40]}”读不了：{e}"[:200]) from None
             self.stage.mkdir(parents=True, exist_ok=True)
-            (self.stage / name).write_bytes(data)
+            if rows is None:
+                shutil.move(p, self.stage / want)
+            else:
+                tables.write_csv(self.stage / want, rows)
+            shutil.rmtree(inbox, ignore_errors=True)
             return self.check()
 
     def check(self):
@@ -180,8 +197,10 @@ class Web:
         trial.mkdir(parents=True)
         if "店方资料.xlsx" not in names:
             for p in self.store.glob("*"):
-                if p.is_file() and not (p.suffix == ".xlsx" and "商品.csv" in names):
+                if p.is_file():
                     shutil.copy2(p, trial / p.name)
+            if "商品.csv" in names and "库存.csv" not in names and kbmod.has_stock(self.stage / "商品.csv"):
+                (trial / "库存.csv").unlink(missing_ok=True)  # 新商品表自带件数，旧库存表作废
         for n in names:
             shutil.copy2(self.stage / n, trial / n)
         try:
@@ -206,8 +225,9 @@ class Web:
             self.old.mkdir(parents=True, exist_ok=True)
             if self.store.exists():
                 shutil.copytree(self.store, self.old / stamp, dirs_exist_ok=True)
+            fresh = bool({"店方资料.xlsx", "商品.csv", "库存.csv"} & {p.name for p in self.stage.glob("*")})
             self._swap(self.staged)
-            got = self._reload(new, who)
+            got = self._reload(new, who, fresh)
             shutil.rmtree(self.stage, ignore_errors=True)
             self.staged = None
             for p in sorted(self.old.iterdir())[:-10]:
@@ -234,14 +254,19 @@ class Web:
         fresh.rename(self.store)
         shutil.rmtree(gone, ignore_errors=True)
 
-    def _reload(self, new, who):
+    def _reload(self, new, who, fresh=False):
         new.source = str(self.store)
-        return self.sv.call("reload", kb=new, who=who)
+        return self.sv.call("reload", kb=new, who=who, fresh=fresh)
 
 
 def _mark(token):
     """账本里只存凭证的摘要，拿到账本文件也登录不了。"""
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _save_as(name):
+    """中文文件名走 filename*；不认它的浏览器退回英文名，不至于存成没有后缀的文件。"""
+    return "Content-Disposition", f"attachment; filename=\"shop{Path(name).suffix}\"; filename*=UTF-8''{quote(name)}"
 
 
 def _plain(c):
@@ -339,6 +364,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._need("staff")
             old = sorted((p.name for p in self.web.old.iterdir()), reverse=True) if self.web.old.exists() else []
             self._send(200, {"check": self.web.check(), "history": old[:10], "version": self.web.sv.kb.version, "demo": self.web.sv.kb.demo})
+        elif u.path == "/api/template":
+            self._need("staff")
+            if not TEMPLATE.exists():
+                raise Denied(404, "这个安装包里没有带模板")
+            self._send(200, TEMPLATE.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", [_save_as("店方资料.xlsx")])
         elif u.path == "/api/setup":
             self._need("staff")
             if not self.web.sv.setup:
@@ -363,7 +393,7 @@ class _Handler(BaseHTTPRequestHandler):
             if what not in ("report", *report.TABLES):
                 raise Denied(404, "没有这张表")
             name, kind, data = self.web.export(what, q.get("span", "all"))
-            head = [] if what == "report" else [("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name)}")]
+            head = [] if what == "report" else [_save_as(name)]
             self._send(200, data, kind, head)
         else:
             raise Denied(404, "没有这个页面")

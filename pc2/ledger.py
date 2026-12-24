@@ -108,10 +108,10 @@ class Ledger:
         self.event("session_close", sid, turns=turns, **outcome)
 
     # ---- 库存 ----
-    def sync_stock(self, kb) -> bool:
+    def sync_stock(self, kb, force=False) -> bool:
         """资料更新后以新表为准；没更新则保留营业中的变化。"""
         version = hashlib.sha256(repr(sorted((i.sku, sorted(i.sizes.items(), key=str)) for i in kb.items.values())).encode()).hexdigest()[:12]
-        if self.get("stock_version") == version:
+        if self.get("stock_version") == version and not force:
             return False
         self.db.execute("begin immediate")
         self.db.execute("delete from stock")

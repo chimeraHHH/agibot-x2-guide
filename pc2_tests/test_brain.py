@@ -3,11 +3,14 @@
 import json
 import random
 import re
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
 
 from pc2 import kb as kbmod
+from pc2 import tables
+from pc2.brain import lexicon as L
 from pc2.brain.dialect import to_mandarin
 from pc2.brain.dialog import Dialog
 from pc2.brain.shop import suggest_size
@@ -331,8 +334,49 @@ class Catalogue(unittest.TestCase):
             {"款号": "A5", "名称": "货位不存在", "品类": "大衣", "价格": "10", "尺码库存": "M:1", "货位": "moon", "_row": 7},
         ]}, SITE)
         self.assertEqual(sorted(k.items), ["A1", "A5"])
-        self.assertEqual(len(k.issues), 5)
-        self.assertTrue(all("第" in x or "货位" in x for x in k.issues))
+        self.assertEqual(len(k.issues), 5, k.issues)
+        for row in ("第3行", "第4行", "A3", "第6行", "A5"):  # 每一处问题都能找回原来的那一行
+            self.assertTrue(any(row in x for x in k.issues), row)
+
+    def test_till_export_with_one_row_per_size(self):
+        """收银系统的表：表头叫法不同，一行一个颜色尺码。同款不同色拆成两款，货位按品类推断并请人核对。"""
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            (p / "商品.csv").write_text(
+                "商品明细\n货号,品名,小类,颜色,尺码,吊牌价(元),售价,库存数量,面料\n"
+                'A1,双面呢大衣,大衣,驼色,S,"1,899.00",1599,2,羊毛\nA1,双面呢大衣,大衣,驼色,M,"1,899.00",1599,3,羊毛\n'
+                "A1,双面呢大衣,大衣,黑色,M,1899,1599,-1,羊毛\nB1,链条包,斜挎包,黑色,,599,,4,牛皮\nC1,神秘单品,杂项,红色,,99,,1,\n",
+                encoding="utf8",
+            )
+            k = kbmod.load(p, SITE)
+        self.assertEqual({s: (i.name, i.price, i.now, i.sizes, i.spot) for s, i in k.items.items()}, {
+            "A1-驼色": ("驼色双面呢大衣", 1899, 1599, {"S": 2, "M": 3}, "coat"),
+            "A1-黑色": ("黑色双面呢大衣", 1899, 1599, {"M": 0}, "coat"),
+            "B1": ("链条包", 599, 599, {"均码": 4}, "bags"),
+            "C1": ("神秘单品", 99, 99, {}, ""),
+        })
+        self.assertTrue(any("请核对" in x for x in k.issues))
+        self.assertTrue(any("杂项" in x and "不认识" in x for x in k.issues))
+
+    def test_dates_written_by_spreadsheets(self):
+        self.assertEqual({kbmod._day(x) for x in ("2027-01-11", "2027/1/11", "2027年1月11日", "46398")}, {date(2027, 1, 11)})
+
+    def test_blank_template_matches_the_program(self):
+        """模板的表名、必填列、下拉选项都要和程序对得上；预置的空行只提示，不当作资料。"""
+        book = tables.read_xlsx(ROOT / "docs/机器人/店方资料模板.xlsx")
+        self.assertEqual(kbmod.FILES.keys() - book.keys(), set())
+        rows = {n: next(r for r in tables.xlsx_rows(ROOT / "docs/机器人/店方资料模板.xlsx")[n] if r[0]) for n in kbmod.FILES}
+        for name, need in kbmod.FILES.items():
+            self.assertLessEqual(set(need), set(rows[name]), name)
+        site = json.loads((ROOT / "pc2/site_template.json").read_text(encoding="utf8"))
+        picks = {k: [r[k] for r in book["选项"] if r.get(k)] for k in ("品类", "货位和点位")}
+        self.assertEqual({p["name"] for p in site["points"].values() if p.get("kind") not in ("way", "home")}, set(picks["货位和点位"]))
+        self.assertNotIn("其他", {L.group_of(c) for c in picks["品类"]})
+        book["商品"] = [{"款号": f"X{n}", "名称": f"样品{n}号", "品类": c, "价格": "100", "尺码库存": "M:1", "_row": n} for n, c in enumerate(picks["品类"], 4)]
+        k = kbmod.KB(book, site)
+        self.assertEqual(len(k.on_sale()), len(picks["品类"]))
+        self.assertEqual(list(k.faqs), ["隐私"])  # 其余都要等店方填
+        self.assertTrue(any("缺少回答" in x for x in k.issues))
 
     def test_demo_catalogue_is_clean_and_marked_as_demo(self):
         self.assertEqual(KB.issues, [])

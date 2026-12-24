@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import tables
@@ -23,7 +24,24 @@ FILES = {
     "商户": ("名称", "位置说明"),
     "活动": ("编号", "名称", "说明"),
     "读法": ("词", "读法"),
+    "库存": ("款号", "尺码", "件数"),  # 可选。每天从收银系统导一份，只更新件数
 }
+# 店方系统导出的表头五花八门，按这个顺序认，认到就用
+HEADS = {
+    "款号": "货号 款式编号 款式代码 商品编码 商品编号 货品编号 款式编码 编码 SKU sku",
+    "名称": "品名 商品名称 货品名称 款式名称 款名 商品名",
+    "品类": "类别 分类 类目 商品类别 商品分类 小类 中类 大类",
+    "价格": "吊牌价 原价 标价 牌价 标准价 零售价 售价",
+    "活动价": "折后价 促销价 特价 现价 实售价 会员价 售价",
+    "颜色": "颜色名称 花色 色系",
+    "尺码": "尺寸 码数 规格 尺码名称",
+    "件数": "数量 库存 库存数 库存数量 可用库存 现存量 结存",
+    "材质": "面料 面料成分 成分",
+    "货位": "陈列区 陈列位置 区域 位置",
+    "洗护": "洗涤说明 洗涤方式 保养",
+    "卖点": "商品描述 描述 介绍",
+}
+ONE_SIZE = ("包包", "饰品", "配饰")
 YES = {"是", "y", "yes", "1", "true", "√", "已核实", "上架"}
 
 
@@ -105,8 +123,89 @@ class Promo:
 
 
 def _day(s: str) -> date:
-    y, m, d = (int(x) for x in re.findall(r"\d+", s)[:3])
-    return date(y, m, d)
+    n = [int(x) for x in re.findall(r"\d+", s)]
+    if len(n) == 1 and 40000 < n[0] < 80000:  # Excel 把日期存成从 1899-12-30 起的天数
+        return date(1899, 12, 30) + timedelta(n[0])
+    if len(n) < 3:
+        raise ValueError(f"日期“{s}”看不懂，写法示例 2027-01-11")
+    return date(*n[:3])
+
+
+def _money(s: str) -> int:
+    """“¥1,899.00”也认。"""
+    return round(float(re.sub(r"[¥￥元,，\s]", "", s)))
+
+
+KNOWN = {w for k, v in HEADS.items() for w in (k, *v.split())}
+
+
+def sort_out(path: Path) -> tuple[str, list | None]:
+    """上传的文件叫什么都行，看内容认：整本资料返回 ("店方资料.xlsx", None)，单张表返回 (标准文件名, 各行)。"""
+    if tables.zipfile.is_zipfile(path):
+        books = tables.xlsx_rows(path)
+        if "商品" in books and len(books.keys() & FILES.keys()) > 1:
+            return "店方资料.xlsx", None
+        sheets = {k: v for k, v in books.items() if len(v) > 1}
+    elif path.suffix.lower() in (".xlsx", ".xls"):
+        raise ValueError("不是 .xlsx 文件。旧版 .xls 请用表格软件另存为 .xlsx 或 .csv")
+    else:
+        sheets = {path.stem: tables.csv_rows(path)}
+    for title, rows in sheets.items():
+        got = tables._records(rows, KNOWN)
+        for name in (n for n in (title, path.stem) if n in FILES):
+            return f"{name}.csv", rows
+        for name, need in (("商品", FILES["商品"]), ("库存", FILES["库存"])):
+            if got and all(any(r.get(k) for r in _heads(name, got)) for k in need):
+                return f"{name}.csv", rows
+    raise ValueError("认不出这张表。商品表要有款号、名称、品类、价格；库存表要有款号、尺码、件数")
+
+
+def _heads(name, rows):
+    """把表头换成标准写法。已经有标准列的不动；一列只用一次。"""
+    if name not in ("商品", "库存") or not rows:
+        return rows
+    have, used, swap = {k for r in rows for k in r}, set(), {}
+    for want, words in HEADS.items():
+        if want in have:
+            continue
+        got = next((w for w in words.split() if w in have and w not in used), None)
+        if got:
+            used.add(got)
+            swap[got] = want
+    return [{swap.get(k, k): v for k, v in r.items()} for r in rows] if swap else rows
+
+
+def has_stock(path: Path) -> bool:
+    return any(r.get("尺码库存") or r.get("件数") for r in _heads("商品", tables.read_csv(path, KNOWN)))
+
+
+def _goods(rows):
+    """收银系统常常一行一个颜色尺码，并成一款一色一行；同款不同色拆成两款，名字带上颜色，顾客才分得清。"""
+    box, out = {}, []
+    for r in rows:
+        box.setdefault((r.get("款号", "").upper(), r.get("颜色", "")) if r.get("款号") else r["_row"], []).append(r)
+    shades = Counter(k[0] for k in box if isinstance(k, tuple))
+    for key, group in box.items():
+        one, sized = dict(group[0]), [r for r in group if r.get("尺码")]
+        if len(group) > 1 and len(sized) < len(group):
+            out += group  # 真的填重了，后面会报出来
+            continue
+        if sized:
+            one["尺码库存"] = " ".join(f"{r['尺码']}:{_count(r['件数'])}" if r.get("件数") else r["尺码"] for r in sized)
+        elif not one.get("尺码库存") and one.get("件数"):  # 只有总数。包和配饰就是均码，衣服鞋子不知道各码多少，留给店员核实
+            n = _count(one["件数"])
+            one["尺码库存"] = f"均码:{n}" if n == 0 or L.group_of(one.get("品类", "")) in ONE_SIZE else ""
+        if isinstance(key, tuple) and shades[key[0]] > 1 and key[1]:
+            one["款号"] = f"{key[0]}-{key[1]}"
+            if key[1] not in one.get("名称", ""):
+                one["名称"] = key[1] + one.get("名称", "")
+        out.append(one)
+    return out
+
+
+def _count(text) -> int:
+    n = int(float(text))
+    return max(0, n)  # 系统里偶尔有负库存，当作没有
 
 
 def _spot(text: str) -> str:
@@ -158,21 +257,28 @@ class KB:
         self.merchants: dict[str, Fact] = {}
         self.promos: dict[str, Promo] = {}
         self.say: dict[str, str] = {}  # 英文和生僻词怎么念
+        self.counted: set[str] = set()  # 已经用库存表覆盖过的款
+        self.lost: dict[str, int] = {}  # 库存表里认不出的款号
         self.source, self.demo, self.raw = source, demo, tables_
         self.loaded = datetime.now().isoformat(timespec="seconds")
         self.points = (site or {}).get("points", {})
         digest = hashlib.sha256(repr(sorted((k, [sorted(r.items()) for r in v]) for k, v in tables_.items())).encode())
         self.version = digest.hexdigest()[:10]
+        gaps: dict[tuple, list] = {}
         for name, need in FILES.items():
             for rec in tables_.get(name, []):
                 missing = [k for k in need if not rec.get(k)]
                 if missing:
-                    self._bad(name, rec, "缺少" + "、".join(missing))
+                    gaps.setdefault((name, "、".join(missing)), []).append(rec.get(need[0]) or f"第{rec.get('_row', '?')}行")
                     continue
                 try:
-                    getattr(self, "_add_" + {"商品": "item", "问答": "faq", "设施": "facility", "商户": "merchant", "活动": "promo", "读法": "say"}[name])(rec)
+                    getattr(self, "_add_" + {"商品": "item", "问答": "faq", "设施": "facility", "商户": "merchant", "活动": "promo", "读法": "say", "库存": "stock"}[name])(rec)
                 except (ValueError, KeyError, TypeError) as e:
                     self._bad(name, rec, str(e))
+        for (name, what), rows in gaps.items():
+            self.issues.append(f"{name}表有 {len(rows)} 行缺少{what}，没有采用：{'、'.join(rows[:8])}{'……' if len(rows) > 8 else ''}")
+        if self.lost:
+            self.issues.append(f"库存表里有 {len(self.lost)} 个款号不在商品表，没有采用：{'、'.join(list(self.lost)[:8])}")
         self._link()
         self._check_say((site or {}).get("say", {}))
         self.nlu = NLU(
@@ -191,8 +297,8 @@ class KB:
         sku = r["款号"].upper()
         if sku in self.items:
             raise ValueError(f"款号 {sku} 重复")
-        price = int(float(r["价格"]))
-        sale = int(float(r["活动价"])) if r.get("活动价") else None
+        price = _money(r["价格"])
+        sale = _money(r["活动价"]) if r.get("活动价") else None
         if price <= 0 or (sale is not None and not 0 < sale <= price):
             raise ValueError("价格或活动价不合理")
         colors = [L.COLOR_WORD.get(clean(c)) or next((L.COLOR_WORD[w] for w in sorted(L.COLOR_WORD, key=len, reverse=True) if len(w) > 1 and w in clean(c)), None) or next((L.COLOR_WORD[w] for w in clean(c) if w in L.COLOR_WORD), c) for c in tables.split(r.get("颜色", ""))]
@@ -236,6 +342,20 @@ class KB:
                 _day(d)
         self.promos[p.code] = p
 
+    def _add_stock(self, r):
+        """库存表里有这一款，就以库存表为准，商品表里填的件数作废。"""
+        sku, color = r["款号"].upper(), r.get("颜色", "")
+        key = next((k for k in (f"{sku}-{color}", sku) if k in self.items), None)
+        if not key:
+            self.lost[sku] = self.lost.get(sku, 0) + 1
+            return
+        size, n = next(iter(parse_sizes(r["尺码"]))), _count(r["件数"])
+        i = self.items[key]
+        if key not in self.counted:
+            self.counted.add(key)
+            i.sizes = {}
+        i.sizes[size] = (i.sizes.get(size) or 0) + n
+
     def _add_say(self, r):
         self.say[r["词"]] = r["读法"]
 
@@ -261,23 +381,42 @@ class KB:
         return next((k for k, p in self.points.items() if want in (clean(p["name"]), *map(clean, p.get("aliases", [])))), text)
 
     def _link(self):
+        said: dict[str, list] = {}  # 同一类问题并成一句，几百款时也看得完
         for i in self.items.values():
             i.spot = self._pid(i.spot)
             if self.points and i.spot not in self.points:
-                self.issues.append(f"商品 {i.sku} 的货位“{i.spot or '空'}”不在点位表里，只能口头指引")
-                i.spot = ""
+                if i.spot:
+                    said.setdefault(f"货位“{i.spot}”不在点位表里，只能口头指引", []).append(i.sku)
+                guess = "" if i.spot else self._area(i)
+                if guess:
+                    said.setdefault(f"没填货位，先按品类带到{self.points[guess]['name']}，请核对", []).append(i.sku)
+                elif not i.spot:
+                    said.setdefault("没填货位，只能口头指引", []).append(i.sku)
+                i.spot = guess
             bad = [m for m in i.match if m not in self.items]
             if bad:
                 self.issues.append(f"商品 {i.sku} 的搭配款号不存在：{'、'.join(bad)}")
                 i.match = [m for m in i.match if m in self.items]
             if not i.sizes:
-                self.issues.append(f"商品 {i.sku} 没有填尺码库存，机器人会说“余量请店员核实”")
+                said.setdefault("没有填尺码库存，机器人会说“余量请店员核实”", []).append(i.sku)
+            if i.group == "其他":
+                said.setdefault(f"品类“{i.category}”机器人不认识，顾客按品类问时找不到，请换成表里的品类", []).append(i.sku)
+        for why, skus in said.items():
+            self.issues.append(f"商品 {'、'.join(skus[:6])}{f' 等 {len(skus)} 款' if len(skus) > 6 else ''}：{why}")
         for group in (self.faqs, self.facilities, self.merchants):
             for f in group.values():
                 f.point = self._pid(f.point)
                 if f.point and self.points and f.point not in self.points:
                     self.issues.append(f"{f.key} 的带到点位“{f.point}”不存在，只能口头指引")
                     f.point = ""
+
+    def _area(self, i) -> str:
+        """没填货位时，看有没有唯一一个以这个品类命名的区。"""
+        for word in dict.fromkeys((i.category, i.group)):
+            hit = [k for k, p in self.points.items() if p.get("kind") not in ("way", "hidden") and any(word in n for n in (p["name"], *p.get("aliases", [])))]
+            if len(hit) == 1:
+                return hit[0]
+        return ""
 
     @staticmethod
     def _short(i: Item) -> list[str]:
@@ -323,16 +462,18 @@ class KB:
 
 
 def load(folder: Path, site=None) -> KB:
-    """目录里放一个 店方资料.xlsx，或 商品.csv 等五张表。"""
+    """目录里放一个 店方资料.xlsx，或 商品.csv 等单张表；两样都有时单张表优先，每天只传一张 库存.csv 就行。"""
     folder = Path(folder)
     data: dict[str, list[dict]] = {}
     book = next((p for p in sorted(folder.glob("*.xlsx")) if not p.name.startswith("~$")), None)
     if book:
-        data = {k: v for k, v in tables.read_xlsx(book).items() if k in FILES}
+        data = {k: v for k, v in tables.read_xlsx(book, KNOWN).items() if k in FILES}
     for name in FILES:
         p = folder / f"{name}.csv"
         if p.exists():
-            data[name] = tables.read_csv(p)
+            data[name] = tables.read_csv(p, KNOWN if name in ("商品", "库存") else ())
+    data = {k: _heads(k, v) for k, v in data.items()}
+    data["商品"] = _goods(data.get("商品", []))
     if not data.get("商品"):
         raise FileNotFoundError(f"{folder} 里没有商品表")
     return KB(data, site, str(folder), demo=(folder / "示例资料.txt").exists())

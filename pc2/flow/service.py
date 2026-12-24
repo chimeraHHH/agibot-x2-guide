@@ -1115,14 +1115,15 @@ class Service:
         """店员在手机上替顾客打字提问，等同于对机器人说话。"""
         self.hear(str(text)[:100], near=True, call=True)
 
-    def staff_reload(self, kb=None, who=""):
+    def staff_reload(self, kb=None, who="", fresh=False):
+        """fresh：刚收到新的件数。哪怕和上次一模一样也以它为准，中间卖掉的可能已经补货。"""
         if kb is None:
             return {"ok": False, "why": "没有新资料"}
         if not kb.on_sale():
             return {"ok": False, "why": "新资料里没有上架商品，已保留旧资料"}
         old, self.kb = self.kb.version, kb
         self.dialog.update_kb(kb)
-        self.led.sync_stock(kb)
+        self.led.sync_stock(kb, fresh)
         self.led.event("kb_update", was=old, now=kb.version, items=len(kb.on_sale()), issues=len(kb.issues), who=who)
         return {"ok": True, "version": kb.version, "issues": kb.issues[:50], "summary": kb.summary()}
 

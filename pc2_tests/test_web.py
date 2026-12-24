@@ -162,6 +162,43 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self._put(b"x", "site.json")[0], 400)
         self.assertTrue(self.s.w.sv.kb.on_sale())
 
+    def test_blank_template_can_be_downloaded_and_is_understood(self):
+        s = self.s
+        self.assertEqual(s.ask("GET", "/api/template", raw=True)[0], 401)
+        s.login()
+        c = http.client.HTTPConnection("127.0.0.1", s.web.port, timeout=10)
+        c.request("GET", "/api/template", headers={"Cookie": s.jar})
+        got = c.getresponse()
+        self.assertEqual((got.status, got.read()[:2]), (200, b"PK"))
+        c.close()
+
+    def test_daily_stock_from_the_till_changes_counts_only(self):
+        """收银系统导出的库存表：文件名随意、表头不同、上面有标题行、带制表符，都要认得，而且只动件数。"""
+        s = self.s
+        s.login()
+        s.w.sv.led.set_stock("D101", "S", 0)
+        before = {k: (i.name, i.now, i.pitch) for k, i in s.w.sv.kb.items.items()}
+        text = "库存明细表\n导出时间\t2027-01-11\n货号\t颜色\t尺码\t可用库存\nD101\t驼色\tS\t7\nD101\t驼色\tM\t0\n合计\t\t\t7\n"
+        code, r = self._put(text.encode("gb18030"), "库存明细20270111.csv")
+        self.assertEqual((code, r["ok"], r["files"]), (200, True, ["库存.csv"]), r)
+        self.assertTrue(s.ask("POST", "/api/publish", {})[1]["ok"])
+        self.assertEqual([s.w.sv.led.stock("D101", z) for z in "SML"], [7, 0, 0])
+        self.assertEqual({k: (i.name, i.now, i.pitch) for k, i in s.w.sv.kb.items.items()}, before)
+        # 第二天的表和昨天一样，说明卖掉的已经补上，要以新表为准
+        s.w.sv.led.set_stock("D101", "S", 5)
+        self._put(text.encode("gb18030"), "库存明细20270112.csv")
+        s.ask("POST", "/api/publish", {})
+        self.assertEqual(s.w.sv.led.stock("D101", "S"), 7)
+
+    def test_unknown_upload_says_what_is_missing(self):
+        self.s.login()
+        code, r = self._put("姓名,电话\n甲,1\n".encode(), "会员.csv")
+        self.assertEqual(code, 400)
+        self.assertIn("款号、尺码、件数", r["why"])
+        code, r = self._put(b"\xd0\xcf\x11\xe0old", "商品.xls")
+        self.assertEqual(code, 400)
+        self.assertIn("另存为", r["why"])
+
     def test_exports(self):
         self.s.login()
         self.s.do("note", text="=1+1 试试公式")

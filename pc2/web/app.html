@@ -71,8 +71,8 @@ nav b{position:absolute;top:4px;left:calc(50% + 16px);min-width:20px;padding:0 5
       <h2>更新商品和资料</h2>
       <div class="card">
         <p style="margin:0">当前版本 <span id="ver"></span></p>
-        <p class="note">选“店方资料.xlsx”，或“商品.csv”等单张表。会先检查，确认后才启用。</p>
-        <button id="pick" class="gap" style="width:100%">选择文件</button>
+        <p class="note">填好的资料表，或收银系统导出的商品、库存表都行（.xlsx 或 .csv，不用改名）。会先检查，确认后才启用。</p>
+        <div class="row gap"><button id="blank">下载空白表</button><button id="pick" class="main">选择文件</button></div>
         <input type="file" id="file" accept=".xlsx,.csv" multiple aria-label="选择资料文件" hidden>
         <div id="check"></div>
         <div id="history"></div>
@@ -240,8 +240,11 @@ $("locate").onclick = e => act("locate", { point: $("spot").value }, "正在定�
 $("placed").onclick = e => act("place_ok", {}, "好的，可以走了", e.target);
 $("keep").onclick = async e => { const t = $("memo").value.trim(); if (t && await act("note", { text: t }, "已记下", e.target)) $("memo").value = ""; };
 $("pick").onclick = () => $("file").click();
+$("blank").onclick = () => { location.href = "/api/template"; };
 $("file").onchange = async e => {
-  for (const f of e.target.files) { try { drawCheck(await api(`/api/file?name=${encodeURIComponent(f.name)}`, f, true)); } catch (err) { toast(err.message); } }
+  const bad = [];
+  for (const f of e.target.files) { try { drawCheck(await api(`/api/file?name=${encodeURIComponent(f.name)}`, f, true)); } catch (err) { bad.push(err.message); } }
+  if (bad.length) $("check").prepend(...bad.map(t => el("p", { class: "alert" }, t)));
   e.target.value = "";
 };
 login(who => { me = who; tab(location.hash.slice(1) || "live"); poll(); }, () => { me = null; });

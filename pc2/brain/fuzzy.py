@@ -83,6 +83,8 @@ class Corrector:
     def _safe(self, window, term, text, i):
         same = sum(a == b for a, b in zip(window, term))
         left = text[i - 1 : i]
+        if window[0] in "十百千万" and left and left in "一二两三四五六七八九十几百千0123456789":
+            return False  # “三四百的裤子”说的是价钱，不是白的
         if left in _MEASURE and term[-1] in _MEASURE[left] and not any(w in text for w in _PHRASE if window in w):
             return same >= 1  # “一件大一”只能是大衣
         if window in _PROTECT:

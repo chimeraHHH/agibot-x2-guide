@@ -23,7 +23,8 @@ def check(kb, text, topics, must="", never=""):
     """返回（回答，不对的地方）。没有不对的地方就算听懂了。"""
     r = Dialog(kb, rng=random.Random(3)).hear(text)
     why = []
-    if not any(r.topic == t or (t in SOCIAL and r.kind == "social") for t in topics):
+    got = {r.topic, "未识别"} if r.topic == "超出范围" else {r.topic}  # “帮不上忙”是没听懂的一种更好的答法
+    if not got & set(topics) and not (r.kind == "social" and set(topics) & set(SOCIAL)):
         why.append(f"主题={r.topic}")
     if must and not re.search(must, r.text):
         why.append(f"缺 {must}")

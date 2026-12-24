@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import VERSION
+from .brain import sense
 from .home import BadSite, heal_site, init, read_site, read_store, set_pin, where
 
 TICK = 0.05
@@ -202,6 +203,13 @@ def only_one(name="x2shop", wait=12.0):
             time.sleep(0.2)  # 上一个可能正在收尾
 
 
+def learn(home):
+    """载入语义匹配模型。没有它也能营业，只是没见过的说法更容易听不懂。"""
+    why = sense.open(Path(home) / "models/sense")
+    if why:
+        print(now_text(), f"语义匹配没有启用，只按规则听：{why}", file=sys.stderr, flush=True)
+
+
 # ================= 子命令 =================
 def cmd_run(a, home):
     import random
@@ -213,6 +221,7 @@ def cmd_run(a, home):
 
     init(home)
     site, healed = heal_site(home)
+    learn(home)
     kb, note = read_store(home, site)
     alone = only_one()
     if not alone:
@@ -266,6 +275,7 @@ def cmd_sim(a, home):
     from .ops.world import DEMO, World
     from .robot.sim import SimClock
 
+    learn(home)
     with tempfile.TemporaryDirectory(prefix="x2sim_") as tmp:
         if a.fresh:
             init(tmp)
@@ -407,6 +417,8 @@ def cmd_skill(a, home):
                 print("".join(f"         {k}：{v}\n" for k, v in (("输入", "；".join(f"{x}={y}" for x, y in s["takes"].items()) or "无"), ("输出", s["gives"]), ("前置条件", s["before"]), ("失败处理", s["fails"]), ("核验方法", s["proof"]))))
         print("\n用法：./x2 skill guide to=鞋区　　看说明：./x2 skill list --long　　全部自测：./x2 skill check")
         return
+    if a.name == "check" or a.sim:
+        learn(home)
     if a.name == "check":
         from .ops import skill_check
 

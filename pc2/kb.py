@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import tables
 from .brain import lexicon as L
+from .brain import sense
 from .brain.nlu import NLU
 from .brain.text import clean
 
@@ -281,13 +282,15 @@ class KB:
             self.issues.append(f"库存表里有 {len(self.lost)} 个款号不在商品表，没有采用：{'、'.join(list(self.lost)[:8])}")
         self._link()
         self._check_say((site or {}).get("say", {}))
+        self.places = self._places()
         self.nlu = NLU(
             items=[(i.sku, [i.name, i.sku, *i.alias, *self._short(i)]) for i in self.items.values()],
-            places=self._places(),
+            places=self.places,
             topics=[(f.key, f.names) for f in self.faqs.values()],
             extra_categories={i.category for i in self.items.values()},
             hints=[(rule, key) for word, rule in L.TOPIC_HINT.items() for key in self.faqs if word in key],
         )
+        self.sense = sense.bank(self)  # 没装语义模型时是 None，只用规则
 
     # ---- 逐表解析 ----
     def _bad(self, table, rec, why):

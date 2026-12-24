@@ -35,7 +35,6 @@ def main():
     rclpy.init()
     node, seen, results, began = rclpy.create_node("x2service_test"), {}, [], time.monotonic()
     node.create_subscription(String, "/x2mock/state", lambda m: seen.update(json.loads(m.data)), 10)
-    ctl = node.create_publisher(String, "/x2mock/control", 10)
     threading.Thread(target=lambda: rclpy.spin(node), daemon=True).start()
     time.sleep(2)
     log = open(home / "run.log", "w", encoding="utf8")

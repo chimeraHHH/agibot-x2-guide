@@ -35,6 +35,7 @@ MODELS = {
     "人声检测": ("vad/silero_vad.onnx",),
     "本地播报": ("matcha/model-steps-3.onnx", "matcha/vocos-16khz-univ.onnx", "matcha/lexicon.txt", "matcha/tokens.txt", "matcha/espeak-ng-data"),
 }
+SENSE = ("sense/model.onnx", "sense/vocab.txt")  # 语义匹配：缺了也能营业
 WEAK_PIN = {"", "2468", "0000", "1234", "8888", "6666", "123456"}
 # 用到的消息字段。固件和 SDK 版本不配套时，最先在这里露馅
 FIELDS = {
@@ -59,6 +60,7 @@ def running(sv, home) -> list[dict]:
     _place(out, sv.site, sv.robot.state, sv.doubt)
     _store(out, sv.kb, sv.site)
     _talk(out, sv.voice, sv.site)
+    _sense(out, sv.kb.sense)
     _host(out, home, sv.site, getattr(sv, "web_port", 0))
     return out
 
@@ -151,6 +153,10 @@ def _talk(out, voice, site):
         out.add("听和说", "warn", "播报", "本地播报没有声音，已改用机器人自带的声音", "查看 logs/voice.log")
 
 
+def _sense(out, on, why=""):
+    out.add("听和说", "ok" if on else "warn", "语义匹配", "已启用" if on else f"没有启用{why}", "" if on else "不影响营业，只是没见过的说法更容易听不懂。运行 ./x2 install 补齐模型和运行库")
+
+
 def _host(out, home, site, port=0):
     free = shutil.disk_usage(home).free / 1e9
     out.add("系统", "ok" if free > 3 else "warn" if free > 1 else "bad", "剩余空间", f"{free:.1f} GB", "" if free > 3 else "删掉 logs 里的旧日志和录音")
@@ -211,6 +217,11 @@ def before(home) -> list[dict]:
     for name, files in MODELS.items():
         lack = [f for f in files if not (home / "models" / f).exists()]
         out.add("听和说", "bad" if lack else "ok", name, f"缺少 {'、'.join(lack)}" if lack else "模型齐全", f"把模型放进 {home / 'models'}" if lack else "")
+    from ..brain import sense
+
+    lack = [f for f in SENSE if not (home / "models" / f).exists()]
+    why = f"，缺少 {'、'.join(lack)}" if lack else (w := sense.open(home / "models/sense")) and f"：{w}"
+    _sense(out, not why, why)
     try:
         site = json.loads((home / "site.json").read_text(encoding="utf8"))
         _place(out, site)

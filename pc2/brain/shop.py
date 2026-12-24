@@ -10,7 +10,7 @@ from .text import join, yuan
 
 WEIGHT = {"occasion": 3.0, "style": 2.0, "effect": 2.0, "material": 2.0, "warm": 1.5, "fit": 1.5, "feature": 1.5, "season": 1.0}
 TAG_SAY = {
-    "通勤": "上班能穿", "面试": "面试得体", "约会": "约会好看", "宴会": "宴会撑得住", "聚会": "聚会亮眼", "旅行": "出门方便",
+    "通勤": "上班能穿", "正式": "正式场合得体", "约会": "约会好看", "宴会": "宴会撑得住", "聚会": "聚会亮眼", "旅行": "出门方便",
     "日常": "平时好搭", "节日": "过节喜庆", "见长辈": "见长辈大方", "冬": "冬天能穿", "保暖": "保暖", "轻薄": "轻便",
     "舒适": "走路舒服", "容量大": "能装", "显瘦": "显瘦", "显高": "显高", "显白": "显气色", "显年轻": "减龄",
 }
@@ -64,6 +64,9 @@ class Shop:
         return not cats or any(c == i.category or c == i.group or (c in L.CATEGORY and L.group_of(i.category) == c) for c in cats)
 
     def _excluded(self, i, want):
+        small, big = ("小巧" in want.get("feature", ())), "容量大" in want.get("feature", ())
+        if small != big and ("容量大" if small else "小巧") in i.tags.get("feature", ()) and ("小巧" if small else "容量大") not in i.tags.get("feature", ()):
+            return True  # 要小包就不推大包
         return bool(set(i.colors) & set(want.get("no_color", ()))) or any(set(i.tags.get(k, ())) & set(want.get("no_" + k, ())) for k in ("style", "material", "fit"))
 
     def _has_size(self, i, want):
@@ -84,6 +87,8 @@ class Shop:
                 if tag in i.tags.get(key, ()):
                     p.score += w
                     p.hits.append(tag)
+        if "正式" in want.get("occasion", ()) and "正式" not in i.tags.get("occasion", ()) and "通勤" in i.tags.get("occasion", ()):
+            p.score += 1.0  # 没有专门的正装时，上班穿的也说得过去
         if set(want.get("color", ())) & set(i.colors):
             p.score += 3
             p.hits.append("color")
@@ -171,7 +176,7 @@ class Shop:
     def reasons(self, pick: Pick, want: dict, most=2, said=()) -> str:
         """推荐理由。said 是开场已复述过的条件，不再重复，改讲新的卖点。"""
         i, out = pick.item, []
-        say = TAG_SAY
+        say = {**TAG_SAY, "通勤": "上班能用", "冬": "冬天能用"} if i.group in ONE else TAG_SAY
         for tag in pick.hits:
             if tag in said:
                 continue
@@ -231,9 +236,12 @@ class Shop:
     # ---- 比较 ----
     def compare(self, a, b, want: dict, asked=()) -> tuple[str, object | None]:
         """返回 (讲解, 更推荐的一款)。不同品类也能比：看用途和花费。asked 是顾客点名要比的方面。"""
-        parts = []
+        parts, warmth = [], {i.sku: 2 * ("羽绒" in i.tags.get("material", ())) + ("保暖" in i.tags.get("warm", ())) for i in (a, b)}
         for tag in asked:
             has = [i for i in (a, b) if any(tag in v for v in i.tags.values())]
+            if tag == "保暖" and warmth[a.sku] != warmth[b.sku]:
+                parts.append(f"论保暖，{max((a, b), key=lambda i: warmth[i.sku]).name}更强")
+                continue
             word = TAG_SAY.get(tag, tag)
             if len(has) == 1:
                 parts.append(f"论{tag}，选{has[0].name}")
@@ -258,8 +266,11 @@ class Shop:
                 s.score -= 5
             if want.get("size") and size_fits(i, want["size"]) and self.stock(i.sku, want["size"]) == 0:
                 s.score -= 5
+            if "保暖" in want.get("warm", ()):
+                s.score += warmth[i.sku]
         best = None
-        if abs(sa.score - sb.score) >= 1:
+        told = set(want) - {"category", "no_category", "said", "qty"}  # 顾客还没说过看重什么，就不替TA拿主意
+        if told and abs(sa.score - sb.score) >= 1:
             best = a if sa.score > sb.score else b
             why = self.reasons(sa if best is a else sb, want, 1)
             parts.append(f"按您刚才说的，我更建议{best.name}" + (f"，{why}" if why else ""))
@@ -307,6 +318,9 @@ class Shop:
                 continue
             if {"裤子", "裙子"} & {i.group} and {"裤子", "裙子", "套装"} & ({c.group for c in chosen} | have):
                 continue
+            worn = [*main, *chosen]  # 连衣裙自带上身，不再配毛衣衬衫
+            if i.category == "连衣裙" and any(c.group == "上衣" for c in worn) or i.group == "上衣" and any(c.category == "连衣裙" for c in worn):
+                continue
             chosen.append(i)
             left = None if left is None else left - i.now
             if len(chosen) == count:
@@ -337,14 +351,17 @@ class Shop:
         pools = []
         for w in wants:
             w = {k: v for k, v in w.items() if k != "budget"}
+            words = [x for x in w.get("said", ()) if x not in L.CATEGORY]
             hits = [self._score(i, w) for i in self.kb.on_sale() if self._category(i, w) and not self._excluded(i, w) and self._has_size(i, w) and (not w.get("color") or set(i.colors) & set(w["color"]))]
+            named = [p for p in hits if p.item.sku in w.get("skus", ()) or any(x in p.item.name + "".join(p.item.alias) for x in words)]
+            hits = named or hits  # 点名“百褶裙”就只在百褶裙里挑
             hits.sort(key=lambda p: (-p.score, p.item.now, p.item.sku))
             cheap = sorted(hits, key=lambda p: p.item.now)[:4]
             pools.append(list({p.item.sku: p for p in hits[:8] + cheap}.values()))
-        best, best_score = [], -1e9
+        best, best_score, many = [], -1e9, [w.get("qty", 1) for w in wants]
         for combo in product(*pools):
             items = [p.item for p in combo]
-            if len({i.sku for i in items}) < len(items) or (total and sum(i.now for i in items) > total):
+            if len({i.sku for i in items}) < len(items) or (total and sum(i.now * q for i, q in zip(items, many)) > total):
                 continue
             score = sum(p.score for p in combo) + sum(self._pair(a, b) for n, a in enumerate(items) for b in items[n + 1 :])
             if score > best_score:

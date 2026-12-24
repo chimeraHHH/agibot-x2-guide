@@ -15,7 +15,6 @@ import sys
 import time
 from pathlib import Path
 
-from . import base as B
 from .sim import Body, Walker
 
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from pc2 import kb as kbmod
 from pc2 import tables
 from pc2.brain import lexicon as L
+from pc2.brain import sense
 from pc2.brain.dialect import to_mandarin
 from pc2.brain.dialog import Dialog
 from pc2.brain.shop import suggest_size
@@ -34,6 +35,17 @@ class Text(unittest.TestCase):
         self.assertEqual(money("五百到八百")["max"], 800)
         self.assertFalse(money("两件"))
 
+    def test_the_many_ways_to_state_a_budget(self):
+        for s, want in {
+            "两千五预算配一整套": (None, 2500), "预算两千五": (None, 2500), "2千5以内": (None, 2500), "一千二配一身": (None, 1200),
+            "三四百的裤子": (300, 400), "两三千的大衣": (2000, 3000), "总共不要超过三千": (None, 3000), "莫超过八百": (None, 800),
+            "一千到两千": (1000, 2000), "手上只有八百块": (None, 800), "五百的裙子": (None, 550),
+        }.items():
+            got = money(clean(s))
+            self.assertEqual((got.get("min"), got.get("max")), want, s)
+        for s in ("四十码的裤子", "二零二七年的新款", "八百的那件", "一米六五一百零五斤", "三楼怎么走"):
+            self.assertFalse(money(clean(s)), s)
+
     def test_counts_and_speech(self):
         self.assertEqual(count("两"), 2)
         self.assertNotIn("%", spoken("羊毛80%"))
@@ -52,7 +64,7 @@ class Text(unittest.TestCase):
         fix = KB.nlu.corrector.fix
         self.assertEqual(fix("是衣间在哪")[0], "试衣间在哪")
         self.assertEqual(fix("有没有域融服")[0], "有没有羽绒服")
-        for s in ("我想试一件", "买大一点的", "给孩子买", "我们先看看", "这个是什么"):
+        for s in ("我想试一件", "买大一点的", "给孩子买", "我们先看看", "这个是什么", "三四百的裤子", "八百的那件"):
             self.assertEqual(fix(s)[0], s)
 
 
@@ -427,6 +439,206 @@ class SmallTalkInTheShop(unittest.TestCase):
         self.w.tell("带我去鞋区")
         self.assertEqual(self.w.last("dialog_error")["why"], "ZeroDivisionError: division by zero")
         self.assertTrue(self.w.led.tickets())
+
+
+class Several(unittest.TestCase):
+    """一句话买好几样，每样的颜色、尺码、件数各算各的。"""
+
+    def setUp(self):
+        self.d = Dialog(KB, rng=random.Random(3), today=lambda: date(2027, 1, 12))
+
+    def cart(self, *lines):
+        self.d.reset()
+        for x in lines:
+            self.r = self.d.hear(x)
+        return [(c.sku, c.size, c.qty) for c in self.d.cart]
+
+    def test_each_piece_keeps_its_own_size_and_count(self):
+        self.assertEqual(self.cart("我要一件M码的枣红毛衣和一条S码的百褶裙"), [("D303", "M", 1), ("D403", "S", 1)])
+        self.assertEqual(self.cart("珍珠耳钉给我来两对"), [("D605", "均码", 2)])
+
+    def test_the_rest_still_goes_in_when_one_is_short(self):
+        cart = self.cart("我要五件M码的枣红毛衣和一条S码的百褶裙")
+        self.assertEqual(cart, [("D403", "S", 1)])
+        self.assertIn("只剩", self.r.text)
+
+    def test_vague_pieces_become_a_set_that_remembers_what_was_said(self):
+        self.cart("想买一件M码的大衣和一条S码的裙子，三千以内")
+        self.assertEqual(self.r.kind, "set")
+        got = self.d.hear("都要")
+        self.assertEqual(sorted((KB.items[c.sku].group, c.size) for c in self.d.cart), [("外套", "M"), ("裙子", "S")], got.text)
+
+    def test_the_total_counts_every_piece(self):
+        self.cart("要两条裙子和一件毛衣，一千五以内")
+        lines = [(KB.items[s].now, self.d.plan.get(s, (None, 1))[1]) for s in self.d.offers]
+        self.assertLessEqual(sum(a * b for a, b in lines), 1500, self.r.text)
+
+    def test_outfits_never_put_a_top_under_a_dress(self):
+        for x in ("三千以内配一身上班穿的", "约会穿 帮我配一身", "参加年会 从头到脚配一套 预算两千", "给我妈配一套 两千以内", "冬天穿的 配一整套"):
+            self.cart(x)
+            worn = [KB.items[s] for s in self.d.offers]
+            self.assertGreaterEqual(len(worn), 2, x)
+            self.assertFalse(any(i.category == "连衣裙" for i in worn) and any(i.group == "上衣" for i in worn), self.r.text)
+
+
+class Odd(unittest.TestCase):
+    """不常见但一定会碰到的问法。"""
+
+    def setUp(self):
+        self.d = Dialog(KB, rng=random.Random(3), today=lambda: date(2027, 1, 12))
+
+    def say(self, *lines):
+        self.d.reset()
+        for x in lines:
+            r = self.d.hear(x)
+        return r
+
+    def test_lost_things_reach_the_staff(self):
+        for x in ("我手机好像掉在店里了", "我的包落在你们店里了", "钱包丢了怎么办"):
+            r = self.say(x)
+            self.assertEqual([a["kind"] for a in r.do if a["act"] == "ticket"], ["失物"], x)
+
+    def test_goods_the_shop_does_not_carry(self):
+        for x, word in (("你们有没有男装", "男装"), ("有小孩穿的衣服吗", "童装")):
+            r = self.say(x)
+            self.assertEqual((r.kind, word in r.text), ("none", True), x)
+
+    def test_never_talks_about_other_shops_prices(self):
+        r = self.say("隔壁优衣库的毛衣多少钱")
+        self.assertEqual(r.topic, "超出范围")
+        self.assertNotRegex(r.text, r"\d")
+
+    def test_foot_length_and_height_labels_become_sizes(self):
+        self.assertIn("38码", self.say("我脚长二十四厘米穿多少码").text)
+        self.assertIn("M码", self.say("平时穿一百六的衣服，该拿什么码").text)
+
+    def test_pointing_at_a_price(self):
+        self.assertEqual(self.say("推荐一件大衣", "一千五百九十九的那件有M码吗").skus, ["D101"])
+        self.assertEqual(self.say("推荐条裙子", "七百九十九那条介绍一下").skus, ["D422"])
+
+    def test_formal_wear_comes_first_for_an_interview(self):
+        self.assertTrue(any("正式" in KB.items[s].tags["occasion"] for s in self.say("面试穿什么好").skus[:1]))
+        self.assertIn("西装", self.say("面试穿的 西装和大衣怎么选").text.split("更建议")[-1])
+
+    def test_down_beats_wool_for_warmth(self):
+        self.assertIn("论保暖，黑色长款羽绒服更强", self.say("羽绒服和大衣哪个更保暖").text)
+
+    def test_no_opinion_until_the_customer_says_what_matters(self):
+        self.assertNotIn("按您刚才说的", self.say("羽绒服和大衣有什么区别").text)
+
+
+    def test_dearest_and_cheapest(self):
+        self.assertEqual(self.say("最贵的大衣多少钱").skus, [max((i for i in KB.on_sale() if i.category == "大衣"), key=lambda i: i.now).sku])
+        self.assertEqual(self.say("你们最便宜的是哪件").skus, [min(KB.on_sale(), key=lambda i: i.now).sku])
+
+    def test_sizes_in_every_way_people_say_them(self):
+        self.assertRegex(self.say("你们最大到几码").text, r"衣服从S到XL码，鞋子从35到40码")
+        self.assertIn("27码大致对应M码", self.say("我平时裤子穿二十七的 你们怎么换算").text)
+        self.assertEqual(self.say("有没有再大一码的").kind, "clarify")
+        self.assertRegex(self.say("那双短靴有没有大一码的", "三十八的").text, "黑色拼帆布短靴38码有货")
+        self.assertRegex(self.say("推荐一件大衣", "第二款", "M码").text, "黑色收腰羊毛大衣M码")
+
+    def test_two_offers_are_answered_together(self):
+        for ask, word in (("多少钱", "1599元.*1699元"), ("都是什么料子的", "羊毛80%.*羊毛75%"), ("会不会掉毛", "不敢保证")):
+            r = self.say("推荐一件大衣", ask)
+            self.assertEqual(r.kind, "item", ask)
+            self.assertRegex(r.text, word)
+        self.assertEqual(self.say("推荐一件大衣", "多少钱", "第二款").skus, ["D102"])
+
+    def test_low_heels_only(self):
+        r = self.say("有没有跟不要太高的鞋")
+        self.assertTrue(r.skus and all(KB.items[s].category != "高跟鞋" for s in r.skus), r.text)
+
+    def test_cleaning_is_advice_and_a_wrong_tag_is_a_case(self):
+        self.assertEqual(self.say("皮衣脏了怎么弄").topic, "洗护")
+        r = self.say("价签跟你说的不一样")
+        self.assertEqual([a["kind"] for a in r.do if a["act"] == "ticket"], ["服务问题"])
+        self.assertIn("以吊牌和收银台为准", r.text)
+
+    def test_a_crying_child_is_an_emergency_and_a_toilet_is_not(self):
+        self.assertEqual(self.say("有个小孩哭着找妈妈").kind, "emergency")
+        for x in ("伢们要克屙尿", "先带我上厕所"):
+            self.assertIn("卫生间", self.say(x).text, x)
+
+    def test_places_not_on_file_are_named_back(self):
+        r = self.say("镜子在哪里 我想照一下")
+        self.assertEqual(r.kind, "no_data")
+        self.assertTrue(r.text.startswith("镜子的位置"), r.text)
+
+
+class Heard(sense.Bank):
+    """替身：语义模型对一句话的判断由测试指定。"""
+
+    def __init__(self, *hit):
+        self.hit = sense.Hit(*hit, "")
+
+    def match(self, text):
+        return self.hit
+
+
+class Sense(unittest.TestCase):
+    """规则和语义一起定夺：谁有把握听谁的。"""
+
+    def setUp(self):
+        self.kb = kbmod.load(ROOT / "pc2/demo/store", SITE)
+        self.d = Dialog(self.kb, rng=random.Random(3))
+
+    def hear(self, text, label, score=0.8, margin=0.1):
+        self.kb.sense = Heard(label, score, margin)
+        return self.d.hear(text)
+
+    def test_unheard_of_wording(self):
+        for text, label, kind in (("我这心里直突突", "emergency", "emergency"), ("屋里那口子叫我先回", "bye", "bye"), ("你这铁疙瘩蛮有味", "闲聊:0", "social"), ("不合身能不能拿回来", "问答:退换货", "faq")):
+            self.d.reset()
+            self.assertEqual(self.hear(text, label).kind, kind, text)
+
+    def test_every_label_has_an_answer(self):
+        """语义能给出的每一种意思，对话层都接得住，不会落到“没听明白”。"""
+        labels = {k for k, _ in sense.examples(self.kb)}
+        self.assertGreater(len(labels), 60)
+        for label in sorted(labels - {"旁人"}):
+            self.d.reset()
+            r = self.hear("咕噜咕噜呱啦呱啦", label)
+            self.assertNotEqual(r.kind, "unknown", label)
+            self.assertTrue(r.text, label)
+
+    def test_a_clear_sentence_is_never_overruled(self):
+        for text, topic in (("试衣间在哪", "位置导引"), ("带我去鞋区", "带路"), ("大衣多少钱", "价格")):
+            self.d.reset()
+            self.assertEqual(self.hear(text, "旁人", 0.99, 0.5).topic, topic, text)
+
+    def test_plain_shopping_talk_is_never_overruled(self):
+        """实测语义模型会把“推荐两双鞋”当成“两只鞋颜色不一样”去登记投诉，所以明说要看要买的话不许它插手。"""
+        for text in ("推荐两双鞋", "推荐一条裙子", "有没有好看的包", "想买长一点的裤子", "帮我找便宜点的上衣", "看看鞋子", "羊绒的有哪些"):
+            for label in ("issue:商品", "问答:裤脚", "coupon", "match"):
+                self.d.reset()
+                self.assertEqual(self.hear(text, label, 0.99, 0.5).kind, "offer", f"{text} {label}")
+
+    def test_not_sure_means_not_understood(self):
+        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "recommend", 0.55, 0.01).kind, "unknown")
+
+    def test_calling_the_staff_needs_more_certainty(self):
+        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "issue:服务", 0.66, 0.06).kind, "unknown")
+        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "issue:服务", 0.78, 0.08).kind, "ticket")
+
+    def test_one_stray_word_is_not_a_request(self):
+        """“天天上班累死了”碰巧带场合，语义又觉得和买东西无关，就不推荐衣服。"""
+        self.assertEqual(self.hear("天天上班累死了", "旁人", 0.5, 0.01).kind, "unknown")
+
+    def test_every_example_table_row_is_used(self):
+        import csv
+
+        labels = {k.split(":")[0] for k, _ in sense.examples(self.kb)}
+        with (ROOT / "pc2/brain/sense.tsv").open(encoding="utf8") as f:
+            for row in csv.reader((x for x in f if not x.startswith("#")), delimiter="\t"):
+                kind = row[0].split(":")[0]
+                self.assertTrue(kind in labels or kind in ("问答", "设施"), row[0])
+
+    def test_without_the_model_rules_still_work(self):
+        self.assertTrue(sense.open("/nonexistent"))
+        kb = kbmod.load(ROOT / "pc2/demo/store", SITE)
+        self.assertIsNone(kb.sense)
+        self.assertEqual(Dialog(kb).hear("试衣间在哪").topic, "位置导引")
 
 
 if __name__ == "__main__":

@@ -97,19 +97,20 @@ class FromBlank(Base):
         self.do(w, "judge", ok=True, cm=12)
         self.assertEqual(w.last("walk_judge")["cm"], 12)
 
-        self.do(w, "walk", ok=False, point="shoes", plain=True)  # 没选现场布置，不知道和谁比
-        for plain, goal in ((True, "shoes"), (False, "home")):
-            self.do(w, "walk", point=goal, plain=plain, case="一切正常")
-            w.run(60, until=lambda: not w.sv.mover.active)
-            w.run(1)
+        self.do(w, "versus", ok=False, point="shoes")  # 没选现场布置
+        self.do(w, "versus", ok=False, point="home", case="一切正常")
+        self.do(w, "versus", point="shoes", case="一切正常", rounds=2)
+        w.run(400, until=lambda: not w.setup.queue and not w.sv.mover.active)
+        self.assertEqual([(x["goal"], x["plain"]) for x in w.setup.walks[4:]], [("shoes", True), ("shoes", False), ("shoes", False), ("shoes", True)])
+        self.assertEqual(w.sv._here(), "home")
         w.setup.look()
         w.run(2)  # 页面数据有人看才更新
         look = w.setup.look()
-        self.assertEqual({k: (v["n"], v["ok"]) for k, v in look["versus"]["一切正常"].items()}, {"plain": (1, 1), "ours": (1, 1)})
+        self.assertEqual({k: (v["n"], v["ok"]) for k, v in look["versus"]["一切正常"].items()}, {"plain": (2, 2), "ours": (2, 2)})
         self.assertEqual(sum(x["n"] for x in look["sum"].values()), 4)  # 对照那几趟不算进验收表
         from pc2.ops import report
         page = report.html(w.led, 0, w.sv.wall() + 1, w.sv.site, w.sv.kb, "测试")
-        for t in ("现场试走", "现场对照测试", "1/1，100%"):
+        for t in ("现场试走", "现场对照测试", "2/2，100%"):
             self.assertIn(t, page)
 
         w.sv.staff_open(True)

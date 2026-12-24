@@ -264,7 +264,7 @@ class Service:
         text = (text or "").strip()
         if not text or self.mode in ("boot",):
             return
-        m = self.kb.nlu.parse(text)
+        m = self.dialog.read(text, fresh=not self.visit)
         named = call or any(n in text for n in (self.dialog.robot, "机器人"))
         urgent = m.has("emergency", "stop")
         if self.mover.active and not urgent and _MAYBE_STOP.search(m.text):
@@ -274,7 +274,8 @@ class Service:
         if self._echo(text) and not urgent:
             self.led.event("ignored", self._sid, text=text, why="自己的回声")
             return
-        useful = not m.empty and (m.intents or m.skus or m.places or m.slots or m.topics or m.yes or m.no or (m.soft and self.dialog.expect))
+        aside = m.has("aside")  # 同伴之间说话，听懂了也不搭腔
+        useful = not m.empty and not aside and (m.intents or m.skus or m.places or m.slots or m.topics or m.yes or m.no or (m.soft and self.dialog.expect))
         if self.quiet and not (named or urgent):
             return
         if not self.visit:
@@ -282,15 +283,15 @@ class Service:
             front = near and any(p.distance < 2.2 for p in self._people())
             about = bool(m.places or m.skus or m.slots.get("category"))
             asks = m.has("where", "guide", "price", "fitting", "recommend", "pay", "order", "stock") and about
-            asks = asks or m.has("staff", "style_test", "help", "greet", "hours", "coupon", "tour") or (about and len(m.text) <= 6)
+            asks = asks or m.has("staff", "style_test", "help", "greet", "hours", "coupon", "tour", "lost") or (about and len(m.text) <= 6)
             if not (named or m.has("emergency") or (near and asks) or (front and useful)):
                 self.led.event("ignored", text=text, why="没有对机器人说")
                 return
             if not (useful or named):
                 return
             self._open("voice")
-        elif not useful and not named and (not near or self.mover.active):
-            self.led.event("ignored", self._sid, text=text, why="行走中或远处的闲聊")
+        elif not useful and not named and (aside or not near or self.mover.active):
+            self.led.event("ignored", self._sid, text=text, why="像是在跟别人说话" if aside else "行走中或远处的闲聊")
             return
         v = self.visit
         v.heard = v.active = self.now()

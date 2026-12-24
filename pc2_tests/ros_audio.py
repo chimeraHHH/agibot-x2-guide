@@ -149,7 +149,7 @@ def main(argv):
         run(3)
         quiet()
         n = len(ev("asr"))
-        wait = say("loo")
+        say("loo")
         check("恢复后继续服务", len(ev("asr")) > n and "洗手间" in "".join(last("asr")["texts"]), last("asr").get("texts"))
         lat, first = sorted(e["ms"] for e in ev("asr") if e.get("ms")), sorted(e["s"] for e in ev("latency"))
         print(f"说完到出识别结果 {lat[len(lat) // 2] if lat else None} 毫秒（中位，{len(lat)} 句）；说完到机器人开口 {first} 秒")

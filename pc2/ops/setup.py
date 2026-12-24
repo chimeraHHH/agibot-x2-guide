@@ -64,7 +64,7 @@ class Setup:
         self.listen = False
         self.heard: deque = deque(maxlen=6)
         self.exam = None
-        self.case = ""
+        self.case, self.back = "", False
         self.acted = None
         self.probe = None  # 正在做定位自检
         self.view: dict = {}
@@ -93,7 +93,7 @@ class Setup:
             if self.sv.shop_open or self.sv.mode != "closed":
                 self.queue, self.note = [], "试走已中断"
             else:
-                self._walk(self.queue.pop(0))
+                self._walk(*self.queue.pop(0))
         if self.probe:
             self._probing(now)
         if now - self.view_t > 0.25 and now - self.looked < 5:
@@ -374,15 +374,32 @@ class Setup:
         save_site(self.path, site)
 
     # ---- 试走 ----
-    def op_walk(self, point="", plain=False, case="", who=""):
-        """case：对照测试里现场布置的情况；plain：这一趟走基线。两者都不填就是平常的试走。"""
+    def op_walk(self, point="", who=""):
         why = self._busy()
         if why:
             return why
-        if (plain or case) and case not in CASES:
-            return "请先选现场布置的情况"
         self.queue = []
-        return self._walk(point, bool(plain), case)
+        return self._walk(point)
+
+    def op_versus(self, point="", case="", rounds=1, who=""):
+        """对照测试：基线和本程序从接待点出发，各走一趟同一个点位。每组换一次先后，免得总让一边占便宜。"""
+        why = self._busy()
+        if why:
+            return why
+        r, home, p = self.sv.router, self.sv.home, self.sv.robot.state.pose
+        if case not in CASES:
+            return "请先选现场布置"
+        if point == home or home not in r.points:
+            return "请选接待点以外的点位"
+        legs = [] if p and p.to(*r._xy(home)) < 0.6 else [(home, False, "", True)]
+        done = sum(1 for w in self.walks if w["case"] == case and w["plain"])
+        for i in range(max(1, min(10, int(rounds)))):
+            for plain in ((True, False) if (done + i) % 2 == 0 else (False, True)):
+                legs += [(point, plain, case), (home, False, "", True)]
+        self.queue = legs
+        self.note = "对照测试开始，请先布置好现场"
+        self.next_t = self.now() + 3
+        self.sv.led.event("versus", who=who, goal=point, case=case, legs=len(legs))
 
     def op_round(self, rounds=1, who=""):
         """依次走遍所有点位，每次都回接待点，自动记录结果。"""
@@ -394,7 +411,7 @@ class Setup:
             return "还没有标好接待点和路线"
         x, y = r._xy(home)
         goals = [k for k, p in r.points.items() if k != home and p.get("kind") != "way" and r.reach(x, y, k)]
-        self.queue = [g for _ in range(max(1, min(20, int(rounds)))) for k in goals for g in (k, home)]
+        self.queue = [(g,) for _ in range(max(1, min(20, int(rounds)))) for k in goals for g in (k, home)]
         self.note = f"开始依次试走 {len(goals)} 个点位，共 {len(self.queue)} 段"
         self.sv.led.event("walk_round", who=who, legs=len(self.queue))
 
@@ -412,14 +429,15 @@ class Setup:
         last["judge"], last["cm"] = bool(ok), cm
         self.sv.led.event("walk_judge", who=who, walk=last["id"], goal=last["goal"], ok=bool(ok), cm=cm, note=str(note)[:80])
 
-    def _walk(self, point, plain=False, case=""):
-        self.case = case
+    def _walk(self, point, plain=False, case="", back=False):
+        """case：对照测试的现场布置；plain：这一趟走基线；back：对照测试里走回起点，不计成绩。"""
+        self.case, self.back = case, back
         job, why = self.sv.mover.go(point, purpose=WALK, plain=plain)
         if not job:
             self.queue = []
             self.note = f"没有出发：{why}"
             return why
-        self.note = f"正在走去{self.sv._name(point)}" + ("（基线）" if plain else "")
+        self.note = "正在走回起点，这一趟不计成绩" if back else f"正在走去{self.sv._name(point)}" + (f"，这一趟是{'基线' if plain else '本程序'}" if case else "")
 
     def walked(self, job):
         p = self.sv.robot.state.pose
@@ -428,11 +446,16 @@ class Setup:
         turn = round(abs(math.degrees((p.yaw - g["yaw"] + math.pi) % (2 * math.pi) - math.pi))) if p else None
         d = {"goal": job.goal, "ok": job.outcome in ("arrived", "near"), "outcome": job.outcome, "why": job.why, "seconds": round(job.ended - job.begun, 1), "meters": round(job.walked, 1),
              "error": off, "turn": turn, "attempts": job.tries + 1, "blocks": job.blocks, "map": self._map_id()}
+        self.next_t = self.now() + 3
+        if self.back:
+            self.back = False
+            if not d["ok"]:
+                self.queue, self.note = [], f"没能走回接待点：{job.why}。对照测试已停止"
+            return
         if self.case:
             d.update(case=self.case, plain=job.plain, ok=d["ok"] and off is not None and off <= self.sv.mover.cfg["near_tol"])  # 两边用同一把尺子
             self.case = ""
         self.walks.append(self._walk_row({**d, "id": self.sv.led.event("walk_test", **d), "ts": self.sv.wall()}))
-        self.next_t = self.now() + 3
         self.note = f"到了{self.sv._name(job.goal)}，用时 {d['seconds']} 秒，偏差 {off} 米" if d["ok"] else f"没走到{self.sv._name(job.goal)}：{job.why}"
         if not d["ok"] and self.queue:
             self.note += "，已跳过，继续下一个"

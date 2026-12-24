@@ -110,9 +110,8 @@ details[open] summary::after{content:"收起"}
       <div id="judge"></div>
       <h2>对照测试</h2>
       <div class="card">
-        <p class="note" style="margin-top:0">同样的布置，基线和本程序各走几趟，结果进报告。基线照官方示例直接导航：不请人让路，不重试。摸头和急停照样有效。</p>
-        <select id="v-case" aria-label="现场布置"></select>
-        <div class="row gap"><button id="v-plain">基线走一趟</button><button id="v-ours" class="main">本程序走一趟</button></div>
+        <p class="note" style="margin-top:0">去上面选的点位，基线和本程序各走一趟，每趟都从接待点出发，结果进日报。基线照官方示例直接导航，不请人让路，也不重试；摸头和急停照样有效。</p>
+        <div class="row"><select id="v-case" aria-label="现场布置"></select><button id="v-go" class="main">各走一趟</button></div>
         <table id="versus" class="gap"></table>
       </div>
       <h2>验收表</h2>
@@ -347,9 +346,7 @@ $("p-add").onclick = async e => { const n = $("p-new").value.trim(); if (!n) ret
 $("p-way").onclick = e => act("mark", {}, "已标好途经点", e.target);
 $("l-add").onclick = e => act("link", { a: $("l-a").value, b: $("l-b").value }, "已连上", e.target);
 $("undo").onclick = e => confirm("撤销最近一次改动？") && act("undo", {}, "已撤销", e.target);
-const run2 = plain => e => act("walk", { point: $("w-goal").value, case: $("v-case").value, plain }, "出发了", e.target);
-$("v-plain").onclick = run2(true);
-$("v-ours").onclick = run2(false);
+$("v-go").onclick = e => act("versus", { point: $("w-goal").value, case: $("v-case").value }, "3 秒后出发", e.target);
 $("w-go").onclick = e => act("walk", { point: $("w-goal").value }, "出发了", e.target);
 $("w-all").onclick = e => confirm("机器人会连续走动。安全员拿好遥控器了吗？") && act("round", { rounds: +$("w-n").value }, "开始", e.target);
 $("listen").onchange = e => act("listen", { on: e.target.checked }, e.target.checked ? "对机器人说句话试试" : "已关闭");

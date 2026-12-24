@@ -74,8 +74,8 @@ class Ledger:
         self._tail = h
         return cur.lastrowid
 
-    def events(self, kinds=None, since=0.0, until=1e18, limit=None):
-        q, args = "select * from event where ts>=? and ts<?", [since, until]
+    def events(self, kinds=None, since=0.0, until=1e18, limit=None, after=0):
+        q, args = "select * from event where id>? and ts>=? and ts<?", [after, since, until]
         if kinds:
             q += f" and kind in ({','.join('?' * len(kinds))})"
             args += list(kinds)

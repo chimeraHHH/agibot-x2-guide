@@ -172,6 +172,7 @@ class KB:
             places=self._places(),
             topics=[(f.key, f.names) for f in self.faqs.values()],
             extra_categories={i.category for i in self.items.values()},
+            hints=[(rule, key) for word, rule in L.TOPIC_HINT.items() for key in self.faqs if word in key],
         )
 
     # ---- 逐表解析 ----
@@ -265,7 +266,11 @@ class KB:
         out += [(f"商户:{f.key}", f.names) for f in self.merchants.values()]
         named = {n for _, names in out for n in names}
         # 店方没填的设施也要听得懂，才能诚实回答“暂时没有资料”
-        out += [(f"未知:{k}", [w for w in (k, *words.split()) if w not in named]) for k, words in L.FACILITY.items() if k not in self.facilities]
+        for k, words in L.FACILITY.items():
+            if k in self.facilities:
+                continue
+            shop = next((f for f in self.merchants.values() if k in tables.split(f.extra.get("业态", ""))), None)
+            out.append((f"商户:{shop.key}" if shop else f"未知:{k}", [w for w in (k, *words.split()) if w not in named]))
         return out
 
     # ---- 查询 ----

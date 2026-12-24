@@ -22,6 +22,7 @@ def clean(raw: str) -> str:
     text = re.sub(r"(?<=\d)[,，](?=\d{3})", "", text)
     text = re.sub(r"(?<=\d)\.(?=\d)", "·", text)
     text = re.sub(rf"(?<=[\d{CN}])[\s,，、/](?=[\d{CN}])", "|", text)  # “1米6，98斤”不能粘成一个数
+    text = re.sub(r"(?<=[a-z0-9])[\s,，、/\-]+(?=[a-z0-9])", "|", text)  # “D101 M码”、英文单词之间同理
     text = PUNCT.sub("", text).replace("·", ".")
     return FILLER.sub("", text) or text
 
@@ -133,6 +134,7 @@ def join(items, last="和") -> str:
 def spoken(text: str) -> str:
     """播报前整理：去掉括号里的编号，避免合成音念出符号。"""
     text = re.sub(r"[（(][^（）()]*[）)]", "", text)
-    text = text.replace("/", "、").replace("~", "到").replace("&", "和")
+    text = re.sub(r"(\d+(?:\.\d+)?)%", r"百分之\1", text)
+    text = text.replace("/", "、").replace("~", "到").replace("&", "和").replace("×", "乘")
     text = re.sub(r"([。！？])[。，；、]+", r"\1", text)
     return re.sub(r"\s+", " ", text).strip()

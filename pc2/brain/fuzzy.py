@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 _TABLE = {}
@@ -80,14 +81,22 @@ class Corrector:
         return "".join(out), changes
 
     def _safe(self, window, term, text, i):
+        same = sum(a == b for a, b in zip(window, term))
+        left = text[i - 1 : i]
+        if left in _MEASURE and term[-1] in _MEASURE[left] and not any(w in text for w in _PHRASE if window in w):
+            return same >= 1  # “一件大一”只能是大衣
         if window in _PROTECT:
             return False
-        same = sum(a == b for a, b in zip(window, term))
+        if len(term) >= 3:
+            # 三个字读音全对，撞车概率很低；“试一件”这种数量词除外
+            return same >= 1 and not _QUANTITY.search(window)
         weak = sum(1 for a, b in zip(window, term) if a != b and a in _FUNCTION)
         if len(term) == 2:
             # 两个字只对上读音太容易误伤：须对上一个字，且另一个不是虚字，也不能抢走左右固定搭配
             return same == 1 and not weak and not any(w in text for w in _PHRASE if window in w)
-        return same * 2 >= len(term) or (not weak and same >= 1)
+        return False
 
 
+_QUANTITY = re.compile("[一两二三这那几][件双条个只套款]")
+_MEASURE = {"件": "衣衫服袄", "条": "裙裤巾", "双": "鞋靴", "款": "衣衫服裙裤鞋靴包"}
 _PHRASE = ("大一点", "大一号", "大一些", "包子铺", "面包店")

@@ -74,23 +74,25 @@ class Mover:
     def moving(self) -> bool:
         return self.active and self.job.state in ("start", "run") and not self.job.hold
 
-    def blockers(self) -> list[str]:
-        """为什么现在不能走。空列表表示可以走。"""
+    def blockers(self, starting=True) -> list[str]:
+        """为什么现在不能走。空列表表示可以走。starting：还没起步，要求更严。"""
         s, now, out = self.robot.state, self.now(), []
-        if s.health.level == "stop":
+        if s.health.level in ("stop", "nowalk"):
             out.append(s.health.text or "机器人有故障")
+        elif s.health.level == "hot" and starting:
+            out.append(f"{s.health.text}，要先歇一会儿")
         if s.body in (2, 3, 6):
             out.append("机器人没有站好")
         if s.mode and s.mode not in B.WALKABLE:
             out.append(f"运控模式是 {s.mode}")
-        if s.source and s.source not in ("pnc", "x2shop"):
+        if s.source not in B.OWN:
             out.append("正在被遥控")
         if s.charging:
             out.append("正在充电")
         if s.battery is not None and s.battery < self.cfg["battery_min"]:
             out.append(f"电量只有 {s.battery}%")
         if s.slam != 3:
-            out.append("还没有定位")
+            out.append("还没有定位" if s.slam != -1 else "当前定位用的不是本店地图")
         if s.pose is None or now - s.pose.t > self.cfg["pose_stale_s"]:
             out.append("收不到当前位置")
         return out
@@ -128,7 +130,7 @@ class Mover:
         began = j.hold.pop(why)
         if j.hold:
             return False
-        blocked = self.blockers()
+        blocked = self.blockers(starting=False)
         if blocked:
             j.hold[why] = began
             return False
@@ -166,8 +168,8 @@ class Mover:
             if now >= j.retry_t:
                 self._relaunch()
             return None
-        why = self.blockers()
-        if why and "start" != j.state or any("遥控" in w or "故障" in w for w in why):
+        why = self.blockers(starting=False)
+        if why:
             hard = [w for w in why if "定位" not in w and "位置" not in w]
             if hard:
                 self._stop("interrupted", "、".join(hard))
@@ -287,7 +289,7 @@ class Mover:
                 self.say("还需要我带路吗？需要的话请走到我身后，或者说继续。", "follow")
             if waited > c["follow_wait_s"]:
                 self._stop("lost", "顾客没有跟上")
-        for why in ("customer", "staff", "external"):
+        for why in ("customer", "staff", "external", "touch"):
             if why in j.hold and now - j.hold[why] > 120:
                 self._stop("cancelled", "暂停太久")
         return None
@@ -418,7 +420,5 @@ class Mover:
             j.walked += step
             j.last_xy = xy
             j.still_t = None
-            if j.block_t is not None and j.status not in (B.BLOCK | B.BLOCK_HUMAN):
-                pass
         elif j.still_t is None:
             j.still_t = now

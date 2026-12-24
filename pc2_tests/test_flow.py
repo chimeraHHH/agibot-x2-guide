@@ -1,0 +1,374 @@
+"""服务编排与自主带路：正常、边界和故障场景。时间由虚拟时钟推进。"""
+
+import os
+import tempfile
+import unittest
+
+from pc2.ops.world import World
+from pc2.robot.sim import Walker
+
+
+class Flow(unittest.TestCase):
+    def world(self, **kw):
+        w = World(**kw)
+        self.addCleanup(lambda: w.led.close())
+        w.run(5)
+        return w
+
+    def visit(self, w, *lines):
+        """一位顾客走近并说几句话。"""
+        p = w.walk_in()
+        w.run(8, until=lambda: w.sv.visit is not None)
+        self.assertIsNotNone(w.sv.visit, "应当主动迎宾")
+        for x in lines:
+            w.tell(x)
+        return p
+
+    def lead(self, w, words="带我去鞋区"):
+        p = self.visit(w, words, "好")
+        p.mode = "follow"
+        w.run(20, until=lambda: w.sv.mover.active)
+        self.assertTrue(w.sv.mover.active, w.said[-3:])
+        return p
+
+    def ended(self, w, seconds=150):
+        self.assertTrue(w.run(seconds, until=lambda: not w.sv.mover.active and not w.sv.gate), "带路没有结束")
+        return w.last("nav_end")
+
+    # ---- 迎宾 ----
+    def test_greets_a_customer_who_walks_up(self):
+        w = self.world()
+        w.walk_in()
+        w.run(8)
+        self.assertEqual(len(w.events("greet")), 1)
+        self.assertIn("wave", [g for _, g in w.robot.gestures])
+
+    def test_does_not_bother_people_walking_past(self):
+        w = self.world()
+        x, y = w.front(1.8, -2.5)
+        x2, y2 = w.front(1.8, 2.5)
+        w.body.people.append(Walker(x, y, "leave", to=(x2, y2), speed=1.1))
+        w.run(8)
+        self.assertEqual(w.events("greet"), [])
+
+    def test_does_not_greet_the_same_person_twice(self):
+        w = self.world()
+        w.walk_in()
+        w.run(65)
+        self.assertEqual(len(w.events("greet")), 1)
+
+    def test_no_reply_ends_politely_and_next_customer_is_greeted(self):
+        w = self.world()
+        p = w.walk_in()
+        w.run(12)
+        w.leave(p)
+        w.run(25)
+        self.assertIsNone(w.sv.visit)
+        w.body.people.append(Walker(*w.front(2.6, 1.6), "walk", to=w.front(1.4, 1.2)))
+        w.run(12)
+        self.assertEqual(len(w.events("greet")), 2)
+
+    def test_ignores_chatter_that_is_not_for_the_robot(self):
+        w = self.world()
+        w.sv.hear("我们等下去吃火锅吧", near=False)
+        w.sv.hear("昨天那个电影蛮好看", near=True)
+        w.run(2)
+        self.assertIsNone(w.sv.visit)
+
+    def test_no_arm_gesture_when_someone_is_too_close(self):
+        w = self.world()
+        self.visit(w, "你好")
+        w.robot.gestures.clear()
+        w.body.people[0].x, w.body.people[0].y = w.front(0.5)
+        w.run(0.5)
+        w.tell("握个手")
+        self.assertEqual(w.robot.gestures, [])
+        self.assertTrue(w.events("gesture_skipped"))
+
+    # ---- 带路 ----
+    def test_leads_to_the_shoe_zone_and_introduces_it(self):
+        w = self.world()
+        self.lead(w)
+        end = self.ended(w)
+        self.assertEqual(end["outcome"], "arrived")
+        self.assertLess(end["error"], 0.6)
+        w.run(1)
+        self.assertIn("鞋区到了", "".join(w.said[-2:]))
+
+    def test_starts_only_after_it_finished_asking_to_follow(self):
+        w = self.world()
+        self.visit(w, "带我去鞋区", "好")
+        self.assertFalse(w.sv.mover.active)
+        w.run(10, until=lambda: w.sv.mover.active)
+        self.assertFalse(w.voice.speaking)
+
+    def test_survives_lost_requests(self):
+        w = self.world()
+        w.body.faults.drop_request = 0.5
+        self.lead(w)
+        self.assertEqual(self.ended(w)["outcome"], "arrived")
+
+    def test_survives_lost_feedback(self):
+        w = self.world()
+        w.body.faults.drop_response = 0.6
+        self.lead(w)
+        self.assertEqual(self.ended(w, 220)["outcome"], "arrived")
+
+    def test_asks_people_to_make_way(self):
+        w = self.world()
+        self.lead(w)
+        w.run(4)
+        w.body.people.append(Walker(4.6, 2.2, "stand"))
+        end = self.ended(w)
+        self.assertEqual(end["outcome"], "arrived")
+        self.assertTrue(any("借过" in t for t in w.said))
+        self.assertGreaterEqual(end["blocks"], 1)
+
+    def test_takes_another_route_when_the_aisle_is_blocked(self):
+        w = self.world()
+        self.lead(w)
+        w.body.obstacles.append((6.4, 2.2, 0.35))
+        end = self.ended(w, 240)
+        self.assertEqual(end["outcome"], "arrived")
+        self.assertGreater(end["attempts"], 1)
+
+    def test_gives_directions_and_calls_staff_when_no_way_through(self):
+        w = self.world()
+        self.lead(w)
+        x, y = w.sv.router._xy("shoes")
+        w.body.obstacles += [(x - 1.6, y + d, 0.6) for d in (-3, -2, -1, 0, 1, 2, 3)]
+        w.body.rng.random = lambda: 0.9
+        w.body._detour = lambda thing: w.body._set(18)
+        end = self.ended(w, 300)
+        self.assertEqual(end["outcome"], "failed")
+        w.run(1)
+        self.assertIn("已经请店员过来带您", "".join(w.said[-2:]))
+        self.assertIn("转人工", [t["kind"] for t in w.led.tickets()])
+
+    def test_waits_for_a_customer_who_falls_behind(self):
+        w = self.world()
+        p = self.lead(w)
+        w.run(3)
+        p.mode, p.to = "stand", None
+        self.assertTrue(w.run(25, until=lambda: "follow" in w.sv.mover.job.hold))
+        stopped = (w.body.x, w.body.y)
+        w.run(3)
+        self.assertLess(abs(w.body.x - stopped[0]) + abs(w.body.y - stopped[1]), 0.05)
+        p.mode = "follow"
+        self.assertEqual(self.ended(w)["outcome"], "arrived")
+
+    def test_goes_home_when_the_customer_left(self):
+        w = self.world()
+        p = self.lead(w)
+        w.run(3)
+        w.body.people.remove(p)
+        self.assertEqual(self.ended(w)["outcome"], "lost")
+        self.assertTrue(w.run(90, until=lambda: w.sv.mode == "idle"))
+        self.assertEqual(w.sv._here(), "home")
+
+    def test_stop_and_continue_by_voice(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.tell("停一下", cut=True)
+        self.assertIn("customer", w.sv.mover.job.hold)
+        w.run(1)
+        self.assertEqual(w.body.speed, 0)
+        w.tell("继续")
+        self.assertEqual(self.ended(w)["outcome"], "arrived")
+
+    def test_answers_questions_while_walking(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.tell("几点关门", cut=True)
+        self.assertTrue(w.sv.mover.active)
+        self.assertEqual(self.ended(w)["outcome"], "arrived")
+
+    def test_changes_destination_on_the_way(self):
+        w = self.world()
+        self.lead(w)
+        w.run(2)
+        w.tell("还是先去试衣间吧", cut=True)
+        w.tell("好")
+        w.run(60, until=lambda: w.sv.dialog.here == "fitting")
+        self.assertEqual(w.sv.dialog.here, "fitting")
+
+    def test_pnc_reporting_finished_too_early_is_not_believed(self):
+        w = self.world()
+        w.body.faults.fake_finish = True
+        self.lead(w)
+        w.run(12)
+        self.assertNotIn("鞋区到了", "".join(w.said))
+        w.body.faults.fake_finish = False
+        self.assertEqual(self.ended(w)["outcome"], "arrived")
+
+    def test_dead_navigation_falls_back_to_staff(self):
+        w = self.world()
+        p = self.visit(w, "带我去鞋区")
+        w.body.faults.nav_dead = True
+        w.tell("好")
+        p.mode = "follow"
+        w.run(60, until=lambda: w.last("nav_end") is not None)
+        self.assertEqual(w.last("nav_end")["outcome"], "failed")
+        self.assertIn("转人工", [t["kind"] for t in w.led.tickets()])
+
+    def test_robot_that_ignores_stop_is_reported_as_a_fault(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.body.faults.stop_deaf = True
+        w.sv.staff_stop("小王")
+        w.run(8)
+        self.assertEqual(w.sv.mode, "fault")
+        self.assertTrue(any(t["urgent"] for t in w.led.tickets()))
+
+    # ---- 人工接管与故障 ----
+    def test_remote_control_takes_over_and_hands_back(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.body.faults.remote = "rc"
+        w.run(2)
+        self.assertEqual(w.sv.mode, "manual")
+        self.assertFalse(w.sv.mover.active)
+        n = len(w.body.log)
+        w.run(5)
+        self.assertEqual(len(w.body.log), n, "接管期间不能再发导航请求")
+        w.body.faults.remote = ""
+        w.run(10)
+        self.assertNotEqual(w.sv.mode, "manual")
+        self.assertTrue(w.last("manual_off")["seconds"] > 0)
+
+    def test_emergency_stop_then_automatic_recovery(self):
+        w = self.world()
+        self.lead(w)
+        w.run(3)
+        w.body.faults.estop = True
+        w.run(2)
+        self.assertEqual(w.sv.mode, "fault")
+        self.assertEqual(w.led.tickets()[0]["kind"], "设备问题")
+        w.body.faults.estop = False
+        w.run(12)
+        self.assertEqual(w.sv.mode, "talk")
+        self.assertIn("恢复", w.last("fault_off")["how"])
+
+    def test_fall_needs_a_person_to_confirm(self):
+        w = self.world()
+        w.body.faults.fallen = True
+        w.run(3)
+        w.body.faults.fallen = False
+        w.run(30)
+        self.assertEqual(w.sv.mode, "fault")
+        self.assertTrue(w.sv.staff_resume("小王")["ok"])
+        w.run(2)
+        self.assertEqual(w.sv.mode, "idle")
+
+    def test_relocalizes_by_itself_and_calls_staff_if_it_cannot(self):
+        w = self.world()
+        w.body.slam = 0
+        w.run(3)
+        self.assertTrue(w.events("relocalized"))
+        w.body.faults.lost = True
+        w.run(90)
+        self.assertTrue(any("位置" in t["detail"] for t in w.led.tickets()))
+        self.visit(w, "几点关门")
+        self.assertIn("营业", "".join(w.said[-2:]))
+
+    def test_without_position_it_still_serves_and_does_not_walk(self):
+        w = self.world()
+        w.body.faults.lost = True
+        w.run(3)
+        self.visit(w, "带我去鞋区", "好")
+        w.run(12)
+        self.assertEqual(w.body.walked, 0)
+        self.assertIn("店员", "".join(w.said[-2:]))
+
+    def test_low_battery_asks_for_a_swap_and_rests(self):
+        w = self.world()
+        w.body.battery = 24
+        w.run(3)
+        self.assertTrue(any("准备更换电池" in t["detail"] for t in w.led.tickets()))
+        w.body.battery = 17
+        w.run(60)
+        self.assertEqual(w.sv.mode, "rest")
+        w.body.battery = 98
+        w.run(10)
+        self.assertEqual(w.sv.mode, "idle")
+
+    def test_power_cut_keeps_orders_and_closes_the_visit(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = self.world(path=os.path.join(d, "shop.sqlite"))
+            self.visit(w, "就要D101 M码", "没有了", "确认")
+            order = w.led.orders()[0]
+            w.power_cut(40)
+            w.run(6)
+            self.assertEqual(w.led.order(order["id"])["state"], "confirmed")
+            back = w.last("power_back")
+            self.assertEqual((back["sessions"], back["orders"]), (1, 1))
+            self.assertTrue(w.led.verify()[0])
+            self.assertTrue(w.sv.staff_order(order["id"], "paid", "小王")["ok"])
+            w.led.close()
+
+    def test_speech_failure_is_recorded_and_service_continues(self):
+        w = self.world()
+        w.body.faults.mute = True
+        self.visit(w, "几点关门")
+        w.run(3)
+        self.assertTrue(w.events("speech_failed"))
+        w.body.faults.mute = False
+        w.tell("外套区在哪")
+        w.run(1)
+        self.assertIn("外套区", w.said[-1])
+
+    # ---- 店员与并发 ----
+    def test_urgent_ticket_is_called_again_until_taken(self):
+        w = self.world()
+        self.visit(w, "我要投诉", "店员态度很差")
+        w.run(40)
+        self.assertTrue(w.events("ticket_call"))
+        t = next(t for t in w.led.tickets() if t["urgent"])
+        w.sv.staff_ticket(t["id"], "taken", "小王")
+        n = len(w.events("ticket_call"))
+        w.run(120)
+        self.assertEqual(len(w.events("ticket_call")), n)
+
+    def test_last_piece_is_not_sold_twice(self):
+        w = self.world()
+        sku = next(i.sku for i in w.kb.on_sale() if i.group == "外套")
+        w.led.set_stock(sku, "M", 1)
+        self.visit(w, f"就要{sku} M码", "没有了")
+        w.led.create_order(999, [{"sku": sku, "name": "x", "size": "M", "qty": 1, "price": 1}], 1)
+        w.tell("确认")
+        self.assertIn("没有记成功", "".join(w.said[-2:]) + w.voice.text)
+        self.assertEqual(len(w.led.orders()), 1)
+
+    def test_staff_can_update_the_catalogue_during_a_visit(self):
+        import copy
+
+        w = self.world()
+        self.visit(w, "想买一件大衣")
+        kb = copy.copy(w.kb)
+        kb.version = "new"
+        self.assertTrue(w.sv.staff_reload(kb, "小王")["ok"])
+        self.assertIsNotNone(w.sv.visit)
+        self.assertTrue(w.events("kb_update"))
+
+    def test_quiet_mode_only_reacts_when_called(self):
+        w = self.world()
+        w.sv.staff_quiet(True, "小王")
+        w.walk_in()
+        w.run(10)
+        self.assertIsNone(w.sv.visit)
+        w.tell("机器人，几点关门")
+        self.assertIsNotNone(w.sv.visit)
+
+    def test_event_chain_stays_intact(self):
+        w = self.world()
+        self.lead(w)
+        self.ended(w)
+        self.assertTrue(w.led.verify()[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

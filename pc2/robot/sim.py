@@ -54,7 +54,7 @@ class Faults:
     estop: bool = False
     fallen: bool = False
     remote: str = ""  # 遥控接管的输入源名
-    hot: bool = False  # 关节过温（告警，不停机）
+    hot: bool = False  # 关节过温（系统限高负载，不停机）
     stop_deaf: bool = False  # 停止请求无效（最坏情况）
     fake_finish: bool = False  # 没到就报完成
     mute: bool = False  # 语音播放失败
@@ -85,6 +85,7 @@ class Body:
         self.speed = 0.0
         self.blocked_t = None
         self.walked = 0.0
+        self.touched = False
         self.log: list = []
 
     # ---- 导航请求 ----
@@ -328,10 +329,13 @@ class SimRobot(B.Robot):
         elif f.estop:
             s.health = B.Health("stop", "急停按下", ("17",))
         elif f.hot:
-            s.health = B.Health("warn", "关节温度偏高", ("131",))
+            s.health = B.Health("hot", "腿部关节过热", ("131",))
         else:
             s.health = B.Health()
         events = [{"type": "nav", "task": t, "status": st} for t, st in b.outbox]
+        if b.touched:
+            b.touched = False
+            events.append({"type": "touch"})
         b.outbox.clear()
         if now - self._people_t >= 0.2:
             self._people_t = now

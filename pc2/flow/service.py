@@ -16,6 +16,7 @@ from datetime import datetime
 from ..brain.dialog import Dialog, Reply
 from ..brain.text import spoken, yuan
 from ..ledger import CN, STATE_NAME
+from ..robot.base import OWN, WALKABLE
 from .mover import Mover
 from .route import Router
 
@@ -26,7 +27,6 @@ DEFAULT = {
     "battery_warn": 25, "battery_rest": 18, "battery_ok": 40, "manual_back_s": 6.0, "fault_clear_s": 5.0,
     "order_minutes": 40, "back_retry": 3, "tour_wait": 40.0, "lead_delay": 4.0,
 }
-OWN = ("", "pnc", "x2shop", "interaction", "interaction_slave", "mc")
 FACE = {"idle": "blink", "talk": "smile", "lead": "happy", "back": "blink", "manual": "serious", "fault": "error", "rest": "sleep", "boot": "blink", "closed": "sleep"}
 LIGHT = {"idle": "breathe", "talk": "listen", "lead": "move", "back": "move", "manual": "manual", "fault": "alarm", "rest": "low", "boot": "breathe", "closed": "off"}
 MODE_NAME = {"boot": "启动中", "idle": "待机迎宾", "talk": "接待中", "lead": "带路中", "back": "返回接待点", "manual": "人工接管", "fault": "故障停机", "rest": "低电待换电", "closed": "停止营业"}
@@ -79,6 +79,8 @@ class Service:
         self.back_t = 0.0
         self.manual_t = self.fault_t = None
         self.clear_t = None
+        self.unstood = None  # 从什么时候起没有站立
+        self.noticed: dict = {}
         self.need_ok = False  # 摔倒等情况要店员确认才恢复
         self.locate_t, self.locate_n = -1e9, 0
         self.called: dict = {}
@@ -140,8 +142,27 @@ class Service:
                 self.visit.active = self.now()
         elif kind == "heard":
             self.hear(ev["text"], **{k: v for k, v in ev.items() if k not in ("type", "text")})
+        elif kind == "touch":
+            self._touched()
         elif kind == "log":
             self.led.event(ev["kind"], **ev.get("data", {}))
+
+    def _touched(self):
+        """摸头：走路时立刻停下，再摸一次继续；平时当作叫了一声。"""
+        self.led.event("touch", self._sid, mode=self.mode, moving=self.mover.active)
+        if self.mover.active:
+            if "touch" in self.mover.job.hold:
+                self.mover.resume("touch")
+                self.say("好的，继续走。", cut=True, kind="控制")
+            else:
+                self.gate = None
+                self.mover.pause("touch")
+                self.say("我停下了。再摸一下头就继续走。", cut=True, kind="控制")
+        elif self.voice.speaking:
+            self.voice.hush()
+        elif self.mode == "idle" and not self.visit:
+            self._open("touch")
+            self.say("我在呢，想看衣服还是找地方？", kind="迎宾")
 
     def _set(self, mode, why=""):
         if mode != self.mode:
@@ -208,10 +229,12 @@ class Service:
         if self.quiet and not (named or urgent):
             return
         if not self.visit:
-            # 没在接待时，旁人聊天不插话：要么叫了名字，要么人就在面前且说的是店里的事
+            # 没在接待时，旁人聊天不插话：叫了名字，或人就在面前说店里的事，或近处明确在问路、找人、问价
             front = near and any(p.distance < 2.2 for p in self._people())
-            strong = m.has("where", "guide", "recommend", "price", "staff", "fitting", "greet", "hours", "coupon", "emergency", "help", "style_test", "order", "pay", "issue", "tour") or m.skus or m.places or m.slots.get("issue")
-            if not (named or m.has("emergency") or (strong and (front or near))):
+            about = bool(m.places or m.skus or m.slots.get("category"))
+            asks = m.has("where", "guide", "price", "fitting", "recommend", "pay", "order", "stock") and about
+            asks = asks or m.has("staff", "style_test", "help", "greet", "hours", "coupon", "tour") or (about and len(m.text) <= 6)
+            if not (named or m.has("emergency") or (near and asks) or (front and useful)):
                 self.led.event("ignored", text=text, why="没有对机器人说")
                 return
             if not (useful or named):
@@ -297,6 +320,10 @@ class Service:
             if act == "guide":
                 v.tour = []
                 self._lead(a["point"], a.get("sku"), a.get("then", ""), token)
+            elif act == "halt":
+                v.tour = []
+                self.gate = None
+                self.mover.cancel("碰到人", "interrupted")
             elif act == "tour":
                 v.tour = list(a["stops"])
                 self._next_stop(token)
@@ -400,7 +427,9 @@ class Service:
                 self.watch.pop(key, None)
                 continue
             speed = (p.vx**2 + p.vy**2) ** 0.5
-            coming = p.closing > 0.15
+            # 按当前方向走下去，最近会离我多远：擦身而过的不算走过来
+            miss = abs(p.x * p.vy - p.y * p.vx) / speed if speed > 0.05 else 0.0
+            coming = p.closing > 0.15 and miss < 0.8
             if speed > 0.4 and not coming:
                 self.watch.pop(key, None)  # 路过的人不打扰
                 continue
@@ -645,9 +674,20 @@ class Service:
                 self._set("talk" if self.visit else "idle", "人工接管结束")
                 if not self.visit:
                     self._settle("人工接管结束")
-        bad = s.health.level == "stop" or s.body in (2, 3, 6)
+        # 站立之外的模式短暂出现是正常切换，持续几秒才算没站好
+        if s.mode and s.mode not in WALKABLE and not remote:
+            self.unstood = self.unstood if self.unstood is not None else t
+        else:
+            self.unstood = None
+        limp = self.unstood is not None and t - self.unstood > 4 and self.mode not in ("boot", "closed")
+        bad = s.health.level == "stop" or s.body in (2, 3, 6) or limp
         if bad and self.mode != "fault":
-            self._fault(s.health.text or "机器人没有站好", s.health.codes, need_ok=s.body in (2, 3, 6))
+            text = s.health.text if s.health.level == "stop" else "机器人摔倒了" if s.body in (2, 3, 6) else f"机器人没有站立（{s.mode}），请扶稳后让它站起来"
+            self._fault(text, s.health.codes, need_ok=s.body in (2, 3, 6))
+        elif s.health.level in ("warn", "hot", "nowalk") and t - self.noticed.get(s.health.text, -1e9) > 1800:
+            self.noticed[s.health.text] = t
+            self.led.event("health", level=s.health.level, text=s.health.text, codes=list(s.health.codes))
+            self._ticket("设备问题", f"机器人提醒：{s.health.text}" + ("，暂时只做原地服务" if s.health.level != "warn" else ""), self._here() or "", s.health.level == "nowalk")
         elif self.mode == "fault":
             if bad or self.need_ok:
                 self.clear_t = None
@@ -792,7 +832,7 @@ class Service:
     def staff_resume(self, who=""):
         j = self.mover.job
         if self.mover.active:
-            for why in ("staff", "external", "customer", "follow"):
+            for why in ("staff", "external", "customer", "follow", "touch"):
                 if why in j.hold:
                     self.mover.resume(why)
         self.led.event("staff_resume", self._sid, who=who)

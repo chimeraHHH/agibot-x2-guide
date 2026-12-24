@@ -88,8 +88,11 @@ class Shop:
         whom = want.get("whom", [])
         if "妈妈" in whom:
             p.score += 1.5 * bool({"见长辈", "节日"} & set(i.tags.get("occasion", ()))) + 1.0 * ("保暖" in i.tags.get("warm", ()))
-        if whom and whom != ["自己"] and i.group in ("配饰", "饰品", "包包"):
+        gift = whom and whom != ["自己"]
+        if gift and i.group in ("配饰", "饰品", "包包"):
             p.score += 1.2  # 送礼不挑尺码的更稳妥
+        elif not gift and not want.get("category") and i.group in ("外套", "裙子", "套装", "上衣"):
+            p.score += 1.6  # 没说品类时先看主件，不先推小件
         low, top = want.get("budget", {}).get("min"), want.get("budget", {}).get("max")
         if low and i.now < low:
             p.score -= 2.5
@@ -118,6 +121,11 @@ class Shop:
             return Result(self._diverse([self._score(i, want) for i in exact], limit))
         cats = want.get("category")
         if not base:
+            near = [n for c in cats or () for n in L.NEAR_CATEGORY.get(c, ())]
+            if near:
+                r = self.find({**{k: v for k, v in want.items() if k != "narrow"}, "category": near}, exclude, limit)
+                if r.picks:
+                    return Result(r.picks, ["category", *r.relaxed])
             wider = sorted({L.group_of(c) for c in cats or ()} - {"其他"})
             if wider and wider != sorted(cats):
                 r = self.find({**want, "category": wider}, exclude, limit)
@@ -344,9 +352,9 @@ def suggest_size(height: int | None, weight: int | None, fit=()) -> str | None:
     if not weight:
         return {True: "S"}.get(bool(height and height < 156), "M" if height and height < 166 else "L" if height else None)
     table = ["XS", "S", "M", "L", "XL", "XXL"]
-    n = next((k for k, top in enumerate((84, 98, 113, 128, 145)) if weight <= top), 5)
+    n = next((k for k, top in enumerate((84, 100, 112, 124, 138)) if weight <= top), 5)
     if height:
-        n += (height >= 170 and weight >= 92) - (height < 155 and weight > 98)
-    if "修身" in fit and weight in (98, 113, 128, 97, 112, 127):
+        n += (height >= 170 and n <= 2) - (height < 155 and n >= 3)  # 高个子怕短，小个子怕长
+    if "修身" in fit and weight in (99, 100, 111, 112, 123, 124):
         n += 1
     return table[max(0, min(5, n))]

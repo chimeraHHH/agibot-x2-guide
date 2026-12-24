@@ -1,0 +1,282 @@
+"""导购大脑：听懂、推荐、比价、搭配、下单、转人工。"""
+
+import json
+import random
+import unittest
+from datetime import date
+from pathlib import Path
+
+from pc2 import kb as kbmod
+from pc2.brain.dialect import to_mandarin
+from pc2.brain.dialog import Dialog
+from pc2.brain.shop import suggest_size
+from pc2.brain.text import clean, count, money, number, spoken
+
+from . import score
+
+ROOT = Path(__file__).resolve().parents[1]
+SITE = json.loads((ROOT / "pc2/demo/site.json").read_text(encoding="utf8"))
+KB = kbmod.load(ROOT / "pc2/demo/store", SITE)
+
+
+class Text(unittest.TestCase):
+    def test_numbers(self):
+        for s, n in {"一千二": 1200, "两百五": 250, "一万五": 15000, "十五": 15, "二十": 20, "一千零五十": 1050, "三八": 38, "1599": 1599}.items():
+            self.assertEqual(number(s), n, s)
+
+    def test_money(self):
+        self.assertEqual(money("一千五以内")["max"], 1500)
+        self.assertEqual(money("五百到八百")["min"], 500)
+        self.assertEqual(money("五百到八百")["max"], 800)
+        self.assertFalse(money("两件"))
+
+    def test_counts_and_speech(self):
+        self.assertEqual(count("两"), 2)
+        self.assertNotIn("%", spoken("羊毛80%"))
+        self.assertEqual(clean("  请问，鞋子在哪？"), "鞋子在哪")
+
+    def test_dialect(self):
+        for s, want in {"这个几多钱": "多少钱", "有冇得": "有没有", "把我看哈": "给我看一下", "带我克": "去", "厚滴": "厚", "蛮好看": "很好看"}.items():
+            self.assertIn(want, to_mandarin(clean(s))[0], s)
+
+    def test_dialect_keeps_ordinary_words(self):
+        for s in ("什么时候开门", "怎么走", "给孩子买双袜子", "这么贵", "我想买羊羔毛的"):
+            got, hits = to_mandarin(clean(s))
+            self.assertEqual((got, hits), (clean(s), 0), s)
+
+    def test_corrector(self):
+        fix = KB.nlu.corrector.fix
+        self.assertEqual(fix("是衣间在哪")[0], "试衣间在哪")
+        self.assertEqual(fix("有没有域融服")[0], "有没有羽绒服")
+        for s in ("我想试一件", "买大一点的", "给孩子买", "我们先看看", "这个是什么"):
+            self.assertEqual(fix(s)[0], s)
+
+
+class Understanding(unittest.TestCase):
+    def slots(self, text):
+        return KB.nlu.parse(text).slots
+
+    def test_conditions(self):
+        s = self.slots("想买一件上班穿的黑色大衣，一千八以内，M码，不要太紧")
+        self.assertEqual((s["category"], s["color"], s["size"], s["budget"]["max"]), (["大衣"], ["黑色"], "M", 1800))
+        self.assertIn("通勤", s["occasion"])
+
+    def test_negation(self):
+        s = self.slots("裙子不要黑色的")
+        self.assertEqual((s["category"], s["no_color"]), (["裙子"], ["黑色"]))
+        self.assertNotIn("color", s)
+
+    def test_body(self):
+        for text, want in {"一米六五一百一十斤": (165, 110), "身高158体重48公斤": (158, 96), "1米6，98斤": (160, 98)}.items():
+            b = self.slots(text)["body"]
+            self.assertEqual((b["height"], b["weight"]), want, text)
+
+    def test_single_characters_need_context(self):
+        self.assertNotIn("category", self.slots("帮我包起来"))
+        self.assertNotIn("color", self.slots("我明白了"))
+
+    def test_size_advice(self):
+        self.assertEqual(suggest_size(160, 98), "S")
+        self.assertEqual(suggest_size(165, 110), "M")
+        self.assertEqual(suggest_size(170, 130), "XL")
+
+
+class Shopping(unittest.TestCase):
+    def setUp(self):
+        self.stock = {}
+        self.d = Dialog(KB, self.left, today=lambda: date(2026, 12, 24), rng=random.Random(1), coupon=lambda p: "1234")
+
+    def left(self, sku, size=None):
+        if (sku, size) in self.stock:
+            return self.stock[(sku, size)]
+        return KB.items[sku].stock(size)
+
+    def say(self, *lines):
+        for x in lines:
+            r = self.d.hear(x)
+        return r
+
+    def test_every_offer_meets_the_stated_conditions(self):
+        rng = random.Random(5)
+        cats = ["大衣", "羽绒服", "毛衣", "连衣裙", "裤子", "鞋子", "包包", "围巾"]
+        colors = ["黑色", "白色", "米色", "红色", "棕色", "蓝色"]
+        bad = []
+        for _ in range(300):
+            c, col, top = rng.choice(cats), rng.choice(colors), rng.choice([300, 500, 800, 1200, 2000])
+            self.d.reset()
+            r = self.d.hear(f"想买{col}的{c}，{top}以内")
+            if r.kind != "offer" or r.topic == "缺货替代":
+                continue
+            for sku in r.skus:
+                i = KB.items[sku]
+                if i.now > top or col not in i.colors or c not in (i.category, i.group):
+                    bad.append((c, col, top, sku))
+        self.assertEqual(bad, [])
+
+    def test_prices_in_replies_come_from_the_catalogue(self):
+        import re
+
+        known = {i.now for i in KB.items.values()} | {i.price for i in KB.items.values()}
+        for text in ("推荐一件大衣", "驼色大衣多少钱", "有什么裙子", "鞋子有哪些", "D112多少钱"):
+            self.d.reset()
+            for n in re.findall(r"(\d+)元", self.d.hear(text).text):
+                self.assertIn(int(n), known, text)
+
+    def test_says_how_the_closest_item_differs(self):
+        r = self.say("想要一件五百块以内的红色大衣")
+        self.assertEqual(r.topic, "缺货替代")
+        self.assertIn("没有完全符合", r.text)
+        self.assertRegex(r.text, "超出预算|是蓝色|是驼色|是黑色")
+
+    def test_multi_turn_preferences_accumulate(self):
+        r = self.say("想看外套", "上班穿", "一千五以内", "不要黑色")
+        for sku in r.skus:
+            i = KB.items[sku]
+            self.assertEqual(i.group, "外套")
+            self.assertLessEqual(i.now, 1500)
+            self.assertNotIn("黑色", i.colors)
+
+    def test_switching_category_keeps_general_preferences(self):
+        self.say("想买上班穿的大衣，两千以内")
+        r = self.say("还是看看鞋子吧")
+        self.assertTrue(all(KB.items[s].group == "鞋子" for s in r.skus))
+        self.assertEqual(self.d.want["budget"]["max"], 2000)
+
+    def test_out_of_stock_offers_a_reasoned_substitute(self):
+        self.stock[("D101", "M")] = 0
+        r = self.say("D101有M码吗")
+        self.assertEqual(r.kind, "substitute")
+        self.assertIn("暂时没有", r.text)
+        self.assertNotEqual(r.skus, ["D101"])
+
+    def test_compare_gives_a_recommendation(self):
+        r = self.say("我怕冷，羽绒服和大衣哪个好")
+        self.assertEqual(r.kind, "compare")
+        self.assertIn("羽绒服", r.text.split("更建议")[-1])
+
+    def test_outfit_stays_within_budget(self):
+        for top in (1200, 1500, 2000, 3000):
+            self.d.reset()
+            r = self.say(f"帮我配一整套上班穿的，{top}以内")
+            if r.kind == "set":
+                self.assertLessEqual(sum(KB.items[s].now for s in r.skus), top)
+                groups = [KB.items[s].group for s in r.skus]
+                self.assertEqual(len(groups), len(set(groups)))
+
+    def test_order_needs_explicit_confirmation(self):
+        r = self.say("就要D101 M码")
+        self.assertEqual(r.kind, "cart")
+        r = self.say("没有了")
+        self.assertEqual(r.kind, "confirm")
+        self.assertEqual(r.do, [])
+        r = self.say("确认")
+        order = r.do[0]
+        self.assertEqual((order["act"], order["total"], order["lines"][0]["size"]), ("order", 1599, "M"))
+
+    def test_two_sizes_in_one_sentence(self):
+        self.say("大衣和靴子一起买，三千以内", "都要")
+        r = self.say("衣服M码，鞋子37")
+        self.assertEqual(r.kind, "cart")
+        self.assertEqual({c.size for c in self.d.cart}, {"M", "37"})
+
+    def test_discount_is_never_stacked(self):
+        self.say("我要领券", "就要D103 M码", "就要D502 37码", "没有了")
+        r = self.d.last
+        self.assertEqual(r.kind, "confirm")
+        self.assertIn("减50元", r.text)
+        self.assertIn(f"应付{KB.items['D103'].now + KB.items['D502'].now - 50}元", r.text)
+
+    def test_limited_coupon_only_after_claiming(self):
+        self.say("就要D103 M码")
+        self.assertNotIn("减50", self.say("没有了").text)
+
+    def test_change_and_remove(self):
+        self.say("就要D101 M码", "没有了")
+        self.assertIn("L码", self.say("换大一码").text)
+        self.say("再加D607")
+        r = self.say("把围巾去掉")
+        self.assertEqual([c.sku for c in self.d.cart], ["D101"])
+        self.assertIn("去掉了", r.text)
+
+    def test_arrival_makes_this_one_unambiguous(self):
+        self.say("想买上班穿的大衣", "M码")
+        self.d.arrived("coat")
+        r = self.say("就要这件")
+        self.assertEqual(r.kind, "cart")
+        first = self.d.cart[0].sku
+        self.d.arrived("coat")
+        self.assertNotEqual(self.say("另一款多少钱").skus, [first])
+
+    def test_which_one_then_answer(self):
+        r = self.say("这个大衣多少钱")
+        self.assertEqual((r.kind, r.topic), ("clarify", "价格"))
+        self.assertIn("1699", self.say("黑色的").text)
+
+    def test_unknown_facts_go_to_staff(self):
+        r = self.say("充电宝在哪借")
+        self.assertIn("没有确认过", r.text)
+        self.assertEqual(self.say("好的").do[0]["kind"], "转人工")
+
+    def test_unknown_twice_offers_staff(self):
+        self.say("帮我算一下这个月工资")
+        self.assertIn("叫店员", self.say("宇宙有多大呢").text)
+
+    def test_never_claims_success_without_the_ledger(self):
+        self.say("就要D101 M码", "没有了")
+        r = self.say("确认")
+        self.assertEqual(r.text, "")
+        self.assertIn("没有记成功", self.d.ordered(None, "库存不足").text)
+
+    def test_collision_report_is_urgent(self):
+        r = self.say("你撞到我了")
+        self.assertEqual({a["act"] for a in r.do}, {"halt", "ticket"})
+
+    def test_style_test_ends_with_a_real_outfit_and_coupon(self):
+        self.say("我想测一下风格", "二", "一")
+        r = self.say("一")
+        self.assertEqual(r.kind, "style_done")
+        self.assertTrue(r.skus)
+        self.assertEqual(r.do[0]["act"], "coupon")
+
+    def test_catalogue_update_drops_removed_items(self):
+        self.say("想买上班穿的大衣")
+        import copy
+
+        new = copy.copy(KB)
+        new.items = {k: v for k, v in KB.items.items() if k != self.d.offers[0]}
+        gone = self.d.offers[0]
+        self.d.update_kb(new)
+        self.assertNotIn(gone, self.d.offers)
+
+
+class Corpus(unittest.TestCase):
+    def test_development_corpus(self):
+        bad = []
+        for n, _, text, topics, must, never in score.rows(ROOT / "pc2_tests/corpus.tsv"):
+            r, why = score.check(KB, text, topics, must, never)
+            if why:
+                bad.append(f"{n} {text}: {why} → {r.topic} {r.text}")
+        self.assertEqual(bad, [])
+
+
+class Catalogue(unittest.TestCase):
+    def test_bad_rows_are_reported_and_skipped(self):
+        k = kbmod.KB({"商品": [
+            {"款号": "A1", "名称": "黑色大衣", "品类": "大衣", "价格": "999", "颜色": "黑色", "尺码库存": "S:1", "货位": "coat", "_row": 2},
+            {"款号": "A1", "名称": "重复", "品类": "大衣", "价格": "1", "_row": 3},
+            {"款号": "A2", "名称": "活动价高于原价", "品类": "大衣", "价格": "100", "活动价": "200", "_row": 4},
+            {"款号": "A3", "名称": "", "品类": "大衣", "价格": "1", "_row": 5},
+            {"款号": "A4", "名称": "尺码写错", "品类": "大衣", "价格": "10", "尺码库存": "S二件", "_row": 6},
+            {"款号": "A5", "名称": "货位不存在", "品类": "大衣", "价格": "10", "尺码库存": "M:1", "货位": "moon", "_row": 7},
+        ]}, SITE)
+        self.assertEqual(sorted(k.items), ["A1", "A5"])
+        self.assertEqual(len(k.issues), 5)
+        self.assertTrue(all("第" in x or "货位" in x for x in k.issues))
+
+    def test_demo_catalogue_is_clean_and_marked_as_demo(self):
+        self.assertEqual(KB.issues, [])
+        self.assertTrue(KB.demo)
+
+
+if __name__ == "__main__":
+    unittest.main()

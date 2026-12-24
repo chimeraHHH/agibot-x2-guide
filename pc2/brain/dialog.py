@@ -94,6 +94,11 @@ class Dialog:
         if m.has("emergency"):
             self.expect = None
             return Reply("我马上叫工作人员过来！请您先待在安全的地方，不要着急。", "emergency", "紧急求助", mood="serious").act("ticket", kind="紧急", detail=m.raw, urgent=True)
+        if m.has("bump"):
+            self.expect = None
+            return Reply("非常抱歉！我先停在这里不动。您有没有受伤？我马上叫店员过来。", "bump", "设备问题", mood="sorry").act("halt").act("ticket", kind="紧急", detail=f"机器人碰到人：{m.raw}", place=self.here, urgent=True)
+        if m.english and not m.yes and not m.no and not m.has("greet", "thanks", "bye"):
+            return Reply("Sorry, I only speak Chinese. A staff member is coming to help you.", "ticket", "转人工").act("ticket", kind="转人工", detail=f"外语顾客：{m.raw}", place=self.here)
         if m.has("repeat"):
             return Reply(self.last.text if self.last else self._greet_text(), "repeat", "重复")
         if m.has("louder", "quieter"):
@@ -122,7 +127,7 @@ class Dialog:
             return self._fitting(m)
         if m.has("order"):
             return self._order(m)
-        if m.has("pay"):
+        if m.has("pay") and not (m.topics and re.search(r"能|可以|支持|吗", m.text) and not m.has("guide", "where")):
             return self._pay(m)
         if m.topics and not m.skus and not m.has("recommend", "compare", "match", "price", "stock"):
             return self._faq(m)
@@ -134,9 +139,16 @@ class Dialog:
             return self._compare(m)
         if m.has("match"):
             return self._match(m)
+        if m.has("merchant") and not m.places:
+            return self._merchants(m)
         item = self._pick(m)
         if item and m.has(*ASPECT):
             return self._about(m, item)
+        shoe_size = m.has("size") and L.group_of((m.slots.get("category") or [""])[0]) == SHOE
+        if not item and m.has(*ASPECT) and not m.has("recommend", "more", "cheaper", "intro") and "body" not in m.slots and not shoe_size:
+            r = self._which(m)
+            if r:
+                return r
         if m.has("size") or "body" in m.slots:
             return self._size_advice(m)
         if m.has("guide"):
@@ -216,6 +228,18 @@ class Dialog:
         elif kind == "more_or_order":
             if m.yes or m.no or m.has("pay", "order") and not (m.skus or m.ordinal or m.slots.get("category")):
                 return self._confirm()
+        elif kind == "which":
+            hits = [self.kb.items[x] for x in e["skus"]]
+            colors = m.slots.get("color")
+            left = [i for i in hits if colors and set(i.colors) & set(colors)] or [i for i in hits if i.sku in m.skus]
+            if m.ordinal and 0 < m.ordinal <= len(hits):
+                left = [hits[m.ordinal - 1]]
+            elif m.ref in ("cheap", "dear"):
+                left = [(min if m.ref == "cheap" else max)(hits, key=lambda i: i.now)]
+            if left:
+                asked = Meaning(m.raw, m.text, intents=[x for x in e["ask"] if x not in m.intents] + m.intents, slots={k: v for k, v in {**e["slots"], **m.slots}.items() if k in ("size", "sizes", "material", "body")}, skus=[left[0].sku])
+                self.offers, self.focus = [i.sku for i in left], left[0].sku
+                return self._order(asked) if asked.has("order") else self._about(asked, left[0])
         elif kind == "style":
             return self._style_step(m, e)
         elif kind == "staff":
@@ -271,6 +295,10 @@ class Dialog:
             hit = [items[s] for s in pool if (not cats or self.shop._category(items[s], {"category": cats})) and (not colors or set(items[s].colors) & set(colors))]
             if hit and (m.ref == "this" or m.has(*ASPECT, "order", "fitting", "guide", "where") and not m.has("recommend")):
                 return hit[0]
+            if cats and m.has(*ASPECT, "order", "fitting", "guide", "where", "match", "size") and not m.has("more", "cheaper"):
+                whole = self._in_store(m)
+                if len(whole) == 1:
+                    return whole[0]
             if cats and m.ref != "this":
                 return None
         if m.ref == "this" or m.has(*ASPECT, "order", "fitting", "guide", "where", "match", "change"):
@@ -279,6 +307,46 @@ class Dialog:
             if len(self.offers) == 1:
                 return items[self.offers[0]]
         return None
+
+    def _in_store(self, m) -> list:
+        """没聊过具体款时，按顾客说的品类、颜色、材质在全店找。"""
+        cats, colors, stuff = m.slots.get("category"), m.slots.get("color"), m.slots.get("material")
+        if not cats:
+            return []
+        hits = [i for i in self.kb.on_sale() if self.shop._category(i, {"category": cats})]
+        for test in (
+            lambda i: any(w not in L.CATEGORY and w in i.name + "".join(i.alias) for w in m.slots.get("said", ())),
+            lambda i: colors and set(i.colors) & set(colors),
+            lambda i: stuff and set(i.tags.get("material", ())) & set(stuff),
+        ):
+            hits = [i for i in hits if test(i)] or hits
+        return hits
+
+    def _which(self, m) -> Reply | None:
+        """“这个大衣多少钱”但店里有好几款：给出范围，再请顾客说颜色。"""
+        hits = self._in_store(m)
+        if len(hits) < 2 or self.offers and not m.slots.get("category"):
+            return None
+        name = join(m.slots["category"])
+        if len(hits) > 8 and not m.has("price"):
+            return Reply(f"{name}有{len(hits)}款，您看中的是哪一款？说颜色加款式就行，比如{hits[0].colors[0]}{hits[0].category}。", "clarify", "商品咨询")
+        colors = list(dict.fromkeys(i.colors[0] for i in hits if i.colors))
+        self.expect = {"kind": "which", "skus": [i.sku for i in hits], "ask": list(m.intents), "slots": dict(m.slots)}
+        ask = f"您看中的是{'、'.join(colors[:-1])}还是{colors[-1]}的？" if len(colors) > 1 else f"是{join([i.name for i in hits[:3]], '，还是')}？"
+        if m.has("price"):
+            lo, hi = min(i.now for i in hits), max(i.now for i in hits)
+            return Reply(f"{name}有{len(hits)}款，{lo}元到{hi}元。{ask}", "clarify", "价格", [i.sku for i in hits])
+        return Reply(f"{name}有{len(hits)}款，{ask}", "clarify", "商品咨询", [i.sku for i in hits])
+
+    def _merchants(self, m) -> Reply:
+        """沿线商户：只说资料里有的。"""
+        near = next((w for w in ("对面", "隔壁", "旁边") if w in m.text), "")
+        pool = [f for f in self.kb.merchants.values() if not near or near in f.text] or list(self.kb.merchants.values())
+        if not pool:
+            return self._no_fact("附近商户")
+        say = "；".join(f"{f.key}，{f.extra.get('招牌') or f.extra.get('业态') or ''}，在{f.text}".replace("，，", "，") for f in pool[:3])
+        self.expect = {"kind": "guide", "point": pool[0].point, "sku": None, "then": f"{pool[0].key}往这边走，{pool[0].text}。"} if pool[0].point and pool[0].point != self.here else None
+        return Reply(f"{near or '附近'}有{say}。" + ("要我带您到门口指一下方向吗？" if self.expect else ""), "facility", "商户介绍")
 
     def _need_item(self, m):
         if self.offers:
@@ -387,6 +455,10 @@ class Dialog:
 
     def _size_advice(self, m):
         size = suggest_size(**self._body(m)) if "body" in m.slots else None
+        if not size and m.slots.get("category") and L.group_of(m.slots["category"][0]) == SHOE:
+            self._merge(m)
+            self.expect = {"kind": "ask"}
+            return Reply("鞋子按您平时的鞋码选就行，每个人脚型不同，最好现场试一下。您平时穿多大码？", "ask_size", "尺码")
         if not size:
             self.expect = {"kind": "ask"}
             return Reply("告诉我身高和体重，我帮您估一个码，比如一米六、一百零五斤。", "ask_size", "尺码")
@@ -607,7 +679,7 @@ class Dialog:
             text += f"，按{promo.name}可以再减{yuan(saving)}"
         elif budget:
             text += f"，在{yuan(budget)}预算内"
-        self.expect = {"kind": "more_or_order"} if False else None
+        self.expect = None
         return Reply(text + "。喜欢就说都要，或者告诉我想换哪一件。", "set", topic, list(self.offers), gesture="show")
 
     # ================= 比较与搭配 =================
@@ -623,6 +695,12 @@ class Dialog:
                     r = self.shop.find({**{k: v for k, v in self.want.items() if k != "category"}, "category": [c]}, limit=1)
                     hit = r.picks[0].item if r.picks else None
                 pool += [hit] if hit else []
+        colors = m.slots.get("color", [])
+        if len(pool) < 2 and len(m.slots.get("category", ())) == 1 and len(colors) >= 2:
+            # “驼色大衣和黑色大衣”：每个颜色各取一款
+            for c in colors[:2]:
+                r = self.shop.find({"category": m.slots["category"], "color": [c]}, limit=1)
+                pool += [r.picks[0].item] if r.picks and not r.relaxed and r.picks[0].item not in pool else []
         if len(pool) < 2:
             pool = [items[s] for s in self.offers][:2]
         if len(pool) < 2 and self.focus:
@@ -715,6 +793,11 @@ class Dialog:
         return Reply(self.rng.choice((f"好的，去{name}，请跟在我后面。", f"没问题，咱们去{name}，请跟紧我。")), "go", "带路", [e["sku"]] if e.get("sku") else [], mood="happy").act("guide", point=e["point"], sku=e.get("sku"), then=e.get("then", ""))
 
     def _guide(self, m, item) -> Reply:
+        if re.search(r"(?:[二三四五六七八九十]|\b[2-9]|负[一二三\d])(?:楼|层)|楼上|楼下|出商场", m.text):
+            f = self.kb.facilities.get("扶梯") or self.kb.facilities.get("电梯")
+            way = f"{f.key}在{f.text}。" if f else ""
+            self.expect = {"kind": "guide", "point": f.point, "sku": None, "then": f"{f.key}在{f.text}。"} if f and f.point and f.point != self.here else None
+            return Reply(f"我只在店里和店门口带路，不能上下楼。{way}" + ("要我带您到门口指一下方向吗？" if self.expect else ""), "boundary", "带路")
         if item and item.spot:
             self.focus = item.sku
             if self.here == item.spot:
@@ -763,6 +846,10 @@ class Dialog:
                 return Reply(f"{join(cats)}在{p['name']}，{p.get('say', '')}。要我带您过去吗？", "where", "位置导引")
         if self.offers:
             return self._need_item(m)
+        name = re.sub(r"请问|你们|这里|这边|商场|里面|附近|有没有|有|在|是|哪里|哪儿|哪边|哪个|哪|[几二三四五六七八九]楼|什么地方|怎么走|怎么去|位置|的|吗|啊|呢|一下|我想|我要|想去|要去|去|找|到|往|走|多远", "", m.text)
+        if 2 <= len(name) <= 6 and not re.search(r"[|a-z\d]", name):
+            self.expect = {"kind": "staff", "why": f"询问{name}"}
+            return Reply(f"{name}的位置我手上没有确认过的资料，不想给您指错路。要我请店员来告诉您吗？", "no_data", "设施位置")
         return Reply("您想找哪个位置？比如试衣间、收银台、鞋区，或者卫生间。", "clarify", "位置导引")
 
     def _at_point(self, pid) -> str:
@@ -928,6 +1015,10 @@ class Dialog:
         if not i and m.slots.get("category"):
             if len(m.slots["category"]) >= 2:
                 return self._several(m)
+            if m.ref == "this":
+                r = self._which(m)
+                if r:
+                    return r
             self._merge(m)
             return self._recommend(m, asked=True)
         if not i and self.offers:
@@ -1063,6 +1154,8 @@ class Dialog:
         elif m.slots.get("category") or m.skus or m.slots.get("no_category"):
             cats = m.slots.get("category") or m.slots.get("no_category")
             i = next((self.kb.items[c.sku] for c in self.cart if c.sku in m.skus or (cats and self.shop._category(self.kb.items[c.sku], {"category": cats}))), None)
+        if not i and (m.slots.get("category") or m.skus) and m.ref != "this":
+            return Reply(f"清单里没有这件。现在有{'、'.join(self._line_say(c) for c in self.cart)}，要去掉哪一件？", "clarify", "修改订单", [c.sku for c in self.cart])
         i = i or self.kb.items[self.cart[-1].sku]
         self.cart = [c for c in self.cart if c.sku != i.sku]
         if not self.cart:

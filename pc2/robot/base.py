@@ -23,6 +23,7 @@ ACTION_NAME = {1: "开始", 2: "停止", 3: "暂停", 4: "恢复", 5: "查询"}
 
 # 可以导航的运控模式（官方：需处于稳定站立或走跑）
 WALKABLE = {"STAND_DEFAULT", "LOCOMOTION_DEFAULT"}
+OWN = ("", "pnc", "x2shop", "interaction", "interaction_slave", "mc")  # 不是人在操控的输入源；其余一律当作有人接管
 
 
 @dataclass
@@ -59,7 +60,7 @@ class Person:
 
 @dataclass
 class Health:
-    level: str = "ok"  # ok / warn / stop
+    level: str = "ok"  # ok / warn / hot 过温先歇 / nowalk 不能走 / stop 停机
     text: str = ""
     codes: tuple = ()
 

@@ -20,7 +20,7 @@ from ..flow.route import RouteError, audit, marked
 # 状态名 → (中文名, 级别, 没有数据时怎么办)
 TOPICS = {
     "mc": ("运控状态", "bad", "确认机器人已开机完成；程序要在容器里、用官方通信配置启动"),
-    "pmu": ("电量", "bad", "同上，收不到任何话题时检查 FASTRTPS_DEFAULT_PROFILES_FILE"),
+    "pmu": ("电量", "bad", "所有话题都没有时检查通信配置；只缺这一项就重启机器人"),
     "task": ("任务引擎", "bad", "没有它就不能导航。确认没有进入“自主开发模式”，导航选装已开通"),
     "odom": ("定位结果", "bad", "要先建图并重新定位才会有数据"),
     "cloud": ("行人感知", "warn", "没有它就不会主动迎宾，也看不出面前有没有人。确认感知模块在运行"),
@@ -59,7 +59,7 @@ def running(sv, home) -> list[dict]:
     _place(out, sv.site, sv.robot.state, sv.doubt)
     _store(out, sv.kb, sv.site)
     _talk(out, sv.voice, sv.site)
-    _host(out, home, sv.site)
+    _host(out, home, sv.site, getattr(sv, "web_port", 0))
     return out
 
 
@@ -77,7 +77,7 @@ def _body(out, sv):
             else:
                 out.add("机器人", "ok", name, "正常")
         if s.system in ("Develop_Nav", "Develop_MC"):
-            out.add("机器人", "bad", "系统模式", f"处在 {s.system}，定位导航或运控被停用了", "在手机 App 或用 ./x2 restore 切回 Ready，或者重启机器人")
+            out.add("机器人", "bad", "系统模式", f"处在 {s.system}，定位导航或运控被停用了", "在手机 App 或用 ./x2 ready 切回 Ready，或者重启机器人")
         elif s.system == "Develop_Audio_ROS":
             out.add("机器人", "ok", "自带语音助手", "已让出麦克风")
         elif s.system:
@@ -151,17 +151,20 @@ def _talk(out, voice, site):
         out.add("听和说", "warn", "播报", "本地播报没有声音，已改用机器人自带的声音", "查看 logs/voice.log")
 
 
-def _host(out, home, site):
+def _host(out, home, site, port=0):
     free = shutil.disk_usage(home).free / 1e9
     out.add("系统", "ok" if free > 3 else "warn" if free > 1 else "bad", "剩余空间", f"{free:.1f} GB", "" if free > 3 else "删掉 logs 里的旧日志和录音")
     now = datetime.now()
     out.add("系统", "ok" if now.year >= 2026 else "bad", "时间", now.strftime("%Y-%m-%d %H:%M"), "" if now.year >= 2026 else "机器人时间不对，联网对时后再营业，否则统计和活动日期都会错")
-    ips = addresses()
-    out.add("系统", "info", "手机打开", "、".join(f"http://{ip}:{site.get('web', {}).get('port', 8080)}" for ip in ips) or "没有网络地址", "手机要和机器人连同一个网络")
+    port, ips = port or site.get("web", {}).get("port", 8080), addresses()
+    if ips:
+        out.add("系统", "info", "手机打开", "、".join(f"http://{ip}:{port}" for ip in ips), "手机要和机器人连同一个网络")
+    else:
+        out.add("系统", "info", "手机打开", f"http://10.0.1.41:{port}", "这是机器人内部网的地址。手机要连接在机器人背部网口上的小路由器，见《现场运行手册》“手机怎么连”")
 
 
 def addresses() -> list[str]:
-    """本机的网络地址，不需要外网。10.0.1.x 是机器人内部网，手机访问不到。"""
+    """本机的网络地址，不需要外网。10.0.1.x 是机器人内部网，手机不能直接访问。"""
     found = set()
     try:
         import fcntl
@@ -192,9 +195,9 @@ def before(home) -> list[dict]:
                 kind = getattr(box, n, None)
                 has = kind.get_fields_and_field_types() if kind and box is msg else {}
                 lack += [n] if not kind else [f"{n}.{f}" for f in fields if f not in has]
-        out.add("系统", "bad" if lack else "ok", "SDK 消息", f"缺少 {'、'.join(lack)}" if lack else "齐全", "SDK 和机器人固件要用同一版本，重新构建 aimdk_msgs" if lack else "")
+        out.add("系统", "bad" if lack else "ok", "SDK 消息", f"缺少 {'、'.join(lack)}" if lack else "齐全", "SDK 和机器人固件要用同一版本，换好后重新运行 ./x2 install" if lack else "")
     except ImportError as e:
-        out.add("系统", "bad", "ROS 和 SDK", f"载入不了：{e}", "先在容器里构建 SDK：cd ~/aimdk && colcon build --packages-select aimdk_msgs")
+        out.add("系统", "bad", "ROS 和 SDK", f"载入不了：{e}", "把配套 SDK 解压到 ~/aimdk，重新运行 ./x2 install")
     dds = os.environ.get("FASTRTPS_DEFAULT_PROFILES_FILE", "")
     out.add("系统", "ok" if dds and Path(dds).exists() else "bad", "通信配置", dds or "没有设置", "" if dds and Path(dds).exists() else "要用 ./x2 start 启动，它会带上官方通信配置")
     maps = Path(os.environ.get("X2_MAPS", "/agibot/data/var/MapManagerModule"))
@@ -221,6 +224,15 @@ def before(home) -> list[dict]:
         site = {}
     _host(out, home, site if "site" in locals() else {})
     return out
+
+
+def warming(rows, home, settle=25.0) -> bool:
+    """程序刚启动，有的数据还没到。"""
+    try:
+        age = time.time() - (Path(home) / "logs/pid").stat().st_mtime
+    except OSError:
+        return False
+    return 0 <= age < settle and any(k in r["text"] for r in rows for k in ("没有数据", "还没有启动好", "没有定位", "正在定位", "收不到声音"))
 
 
 def worst(rows) -> str:

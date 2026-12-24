@@ -8,6 +8,7 @@ python3 -m pc2.watch -- 主程序的参数
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import queue
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 QUIET_MOVING, QUIET_STILL, QUIET_START = 4.0, 20.0, 90.0  # 多久没有平安信号算卡住
 STOP = 2  # PncTaskRequest 的“停止”
@@ -131,6 +133,9 @@ def main(argv=None):
     w = Watch([sys.executable, "-m", "pc2", "run", *(argv[1:] if argv[:1] == ["--"] else argv)])
     signal.signal(signal.SIGTERM, w.end)
     signal.signal(signal.SIGINT, w.end)
+    if Path("/run/.containerenv").exists():
+        # 官方要求容器共用机器人的进程表，容器没了里面的程序不会自动消失。让系统在上级进程退出时通知这里收尾
+        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
     raise SystemExit(w.run())
 
 

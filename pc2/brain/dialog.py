@@ -81,6 +81,7 @@ class Dialog:
     # ================= 入口 =================
     def hear(self, raw: str) -> Reply:
         m = self.kb.nlu.parse(raw)
+        self._by_word(m)
         self.turns += 1
         asked = self.expect
         reply = self._route(m)
@@ -135,6 +136,8 @@ class Dialog:
         if m.has("louder", "quieter"):
             up = m.has("louder")
             return Reply("好的，我大声一点。这样听得清吗？" if up else "好的，我小声一点。", "volume", "音量").act("volume", delta=15 if up else -15)
+        if self.cart and self._done(m):
+            return self._confirm()  # 清单里有东西，又看了几款之后说“就这些”
         if self.expect:
             r = self._expected(m)
             if r:
@@ -385,6 +388,9 @@ class Dialog:
 
     def _on_ask(self, m, e, said):
         """刚问过偏好：把“随便、不知道”当作不限制。"""
+        i = self._pick(m) if e.get("buy") and (m.ordinal or m.ref or m.skus) and not m.has(*ASPECT, "guide", "where", "fitting", "compare", "more", "cheaper") else None
+        if i:  # “再要一个黑色手袋”之后从推荐里挑中了，直接记进清单
+            return self._add(i.sku, m.slots.get("size") or self._known_size(i), m.qty or 1)
         if m.ordinal or m.ref or m.skus or m.has("price", "stock", "material", "care", "why", "order", "guide", "where", "fitting", "compare", "match", "staff", "coupon", "tour", "change", "hours", "bye", "style_test"):
             return None
         if said == "free":
@@ -449,22 +455,45 @@ class Dialog:
             hit = [items[s] for s in pool if (not cats or self.shop._category(items[s], {"category": cats})) and (not colors or set(items[s].colors) & set(colors))]
             if hit and (m.ref == "this" or m.has(*ASPECT, "order", "fitting", "guide", "where") and not m.has("recommend")):
                 return hit[0]
-            if cats and m.has(*ASPECT, "order", "fitting", "guide", "where", "match", "size") and not m.has("more", "cheaper"):
-                whole = self._in_store(m)
+            if cats and (m.ref == "this" and not self.focus or m.has(*ASPECT, "order", "fitting", "guide", "where", "match", "size")) and not m.has("more", "cheaper"):
+                whole = self._in_store(m, cats[:1] if m.has("match") else cats)
                 if len(whole) == 1:
                     return whole[0]
             if cats and m.ref != "this":
                 return None
         if m.ref == "this" or m.has(*ASPECT, "order", "fitting", "guide", "where", "match", "change"):
+            if self.focus and colors and m.ref != "this" and not m.has("change", "match") and not set(items[self.focus].colors) & set(colors):
+                return None  # 说的颜色和刚才那款对不上，不能硬套
             if self.focus:
                 return items[self.focus]
             if len(self.offers) == 1:
                 return items[self.offers[0]]
         return None
 
-    def _in_store(self, m) -> list:
+    def _done(self, m) -> bool:
+        kind = (self.expect or {}).get("kind", "ask")
+        return answer.read("more_or_order", m) == "done" and (kind == "ask" or kind == "guide" and bool(re.search(r"就?这些|就这样|没有?(?:别的|其他的?)?了$|没别的|不要别的", m.text)))
+
+    def _by_word(self, m):
+        """刚介绍过两款，顾客只用其中一款独有的字眼来指：“链条那个”“收腰的”。"""
+        if len(self.offers) < 2 or m.skus or m.ordinal or m.ref in ("cheap", "dear", "other") or len(m.text) > 12:
+            return
+        items, e = self.kb.items, self.expect or {}
+        if e.get("buy") and set(m.slots) <= {"color", "said"} and not m.intents:  # 正在挑要买哪个，只说颜色也算
+            same = [s for s in self.offers if set(items[s].colors) & set(m.slots.get("color", ()))]
+            if len(same) == 1:
+                m.skus = same
+                return
+        names = {s: items[s].name + " " + " ".join(items[s].alias) for s in self.offers}
+        shared = lambda w: sum(w in n for n in names.values()) > 1 or w in L.CATEGORY_WORD or w in L.COLOR_WORD
+        hit = {s for s, n in names.items() for k in range(len(m.text) - 1) if (w := m.text[k:k + 2]) in n and not shared(w)}
+        if len(hit) == 1:
+            m.skus = [hit.pop()]
+            m.slots.pop("category", None)
+
+    def _in_store(self, m, cats=None) -> list:
         """没聊过具体款时，按顾客说的品类、颜色、材质在全店找。"""
-        cats, colors, stuff = m.slots.get("category"), m.slots.get("color"), m.slots.get("material")
+        cats, colors, stuff = cats or m.slots.get("category"), m.slots.get("color"), m.slots.get("material")
         if not cats:
             return []
         hits = [i for i in self.kb.on_sale() if self.shop._category(i, {"category": cats})]
@@ -1076,6 +1105,9 @@ class Dialog:
             s = self.shop._score(i, w).score + (3 if self.want.get("category") and self.shop._category(i, self.want) else 0)
             score[i.spot] = max(score.get(i.spot, -9), s)
             about.setdefault(i.spot, set()).add(i.group)
+        can = {p for p in score if self.reach(p)}
+        if can:  # 有走得到的就只排走得到的；一个都走不到时照样给建议，顾客自己逛
+            score = {p: s for p, s in score.items() if p in can}
         stops = sorted(score, key=lambda p: -score[p])[:3]
         if not stops:
             return Reply("您想看哪一类，外套、裙子还是鞋包？我带您过去。", "clarify", "路线推荐")
@@ -1098,6 +1130,8 @@ class Dialog:
 
         pts = self.kb.points
         here = pts.get(start or self.here) or next(iter(pts.values()))
+        if any(p.get("x") is None or p.get("y") is None for p in (here, *(pts[s] for s in stops))):
+            return list(stops)  # 还没在现场标点，算不出远近
 
         def cost(order):
             path = [here, *(pts[p] for p in order)]
@@ -1188,7 +1222,10 @@ class Dialog:
                 if r:
                     return r
             self._merge(m)
-            return self._recommend(m, asked=True)
+            r = self._recommend(m, asked=True)
+            if r.kind == "offer":
+                self.expect = {**(self.expect if (self.expect or {}).get("kind") == "ask" else {"kind": "ask"}), "buy": True}
+            return r
         if not i and self.offers:
             return self._need_item(m)
         if not i:

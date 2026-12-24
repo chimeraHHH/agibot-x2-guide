@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
 import shutil
+import sqlite3
+import tempfile
+import time
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -49,8 +54,8 @@ def init(home) -> dict:
     return made
 
 
-def read_site(home) -> dict:
-    path = Path(home) / "site.json"
+def read_site(home, name="site.json") -> dict:
+    path = Path(home) / name
     try:
         site = json.loads(path.read_text(encoding="utf8"))
         points = site["points"]
@@ -62,6 +67,23 @@ def read_site(home) -> dict:
         raise BadSite("场地文件里没有接待点（kind 为 home 的点位）")
     site.setdefault("paths", [])
     return site
+
+
+def heal_site(home):
+    """返回（场地, 说明）。场地文件坏了就换回最近一份能读的旧版，坏的留着给人看，不能因此整天开不了门。"""
+    home = Path(home)
+    try:
+        return read_site(home), ""
+    except BadSite as e:
+        why = e
+    for old in sorted((home / "site_history").glob("*.json"), reverse=True) if (home / "site.json").exists() else ():
+        with contextlib.suppress(BadSite):
+            site = read_site(home / "site_history", old.name)
+            broken = f"site_坏_{time.strftime('%Y%m%d_%H%M%S')}.json"
+            os.replace(home / "site.json", home / broken)
+            shutil.copy2(old, home / "site.json")
+            return site, f"场地文件读不了，已自动换回上一份。点位和路线要核对一遍；坏的留在 {broken}"
+    raise why
 
 
 def read_store(home, site):
@@ -90,3 +112,56 @@ def set_pin(home, pin="", view="") -> dict:
     site.setdefault("staff", {}).update(pin=pin or new_pin(), view_pin=view or new_pin())
     save_site(Path(home) / "site.json", site)
     return site["staff"]
+
+
+# 换机器人或重装系统时要带走的东西；模型、日志和合成缓存不算
+KEEP = ("site.json", "site_history", "store", "store_history", "shop.sqlite")
+
+
+def backup(home, dest="") -> Path:
+    home, stamp = Path(home), time.strftime("%Y%m%d_%H%M%S")
+    dest = Path(dest or home / "reports" / f"备份_{stamp}.zip")
+    if dest.is_dir():
+        dest = dest / f"备份_{stamp}.zip"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+        if (home / "shop.sqlite").exists():
+            db = Path(tmp) / "shop.sqlite"
+            with contextlib.closing(sqlite3.connect(f"file:{home / 'shop.sqlite'}?mode=ro", uri=True)) as a, contextlib.closing(sqlite3.connect(db)) as b:
+                a.backup(b)  # 营业中也能拿到一致的快照
+            z.write(db, "shop.sqlite")
+        for name in KEEP[:-1]:
+            p = home / name
+            for f in [p] if p.is_file() else sorted(p.rglob("*")):
+                if f.is_file():
+                    z.write(f, f.relative_to(home).as_posix())
+    os.chmod(part, 0o600)
+    os.replace(part, dest)
+    return dest
+
+
+def restore(home, src) -> Path:
+    """先整个解到旁边核对，再换上；原来的挪到 replaced_ 开头的目录，不删。"""
+    home, stamp = Path(home), time.strftime("%Y%m%d_%H%M%S")
+    home.mkdir(parents=True, exist_ok=True)
+    fresh, old = home / f"restoring_{stamp}", home / f"replaced_{stamp}"
+    try:
+        with zipfile.ZipFile(src) as z:
+            for n in z.namelist():
+                if n.split("/")[0] not in KEEP or ".." in Path(n).parts:
+                    raise BadSite(f"这不是导购机器人的备份，里面有 {n}")
+            z.extractall(fresh)
+        read_site(fresh)
+        old.mkdir()
+        for name in KEEP:
+            for f in (name, *(name + x for x in ("-wal", "-shm") if name.endswith(".sqlite"))):
+                if (home / f).exists():
+                    os.replace(home / f, old / f)
+            if (fresh / name).exists():
+                os.replace(fresh / name, home / name)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise BadSite(f"备份读不了：{e}") from None
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+    return old

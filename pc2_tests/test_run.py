@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 from pc2 import kb as kbmod
-from pc2.__main__ import Heart, Loop, Remote, save_day, start
-from pc2.home import BadSite, init, new_pin, read_site, read_store, set_pin
+from pc2.__main__ import Heart, Loop, Remote, only_one, save_day, start
+from pc2.home import BadSite, heal_site, init, new_pin, read_site, read_store, set_pin
 from pc2.ops import warm
 from pc2.ops.world import DEMO, World
 from pc2.speech.read import reading, unread
@@ -57,6 +57,25 @@ class Home(Folder):
                 (self.home / "site.json").write_text(text, encoding="utf8")
             with self.assertRaisesRegex(BadSite, want):
                 read_site(self.home)
+
+    def test_a_broken_site_file_falls_back_to_the_last_good_one(self):
+        init(self.home)
+        set_pin(self.home, "7391", "2846")
+        set_pin(self.home, "5162", "2846")
+        good = read_site(self.home)
+        self.assertEqual(heal_site(self.home), (good, ""))
+        (self.home / "site_history/00009.json").write_text("也坏了", encoding="utf8")
+        (self.home / "site.json").write_text('{"points": ', encoding="utf8")
+        site, note = heal_site(self.home)
+        self.assertEqual(site["staff"]["pin"], "7391", "用的是最近一份能读的旧版")
+        self.assertIn("已自动换回", note)
+        self.assertEqual(read_site(self.home), site)
+        self.assertEqual(len(list(self.home.glob("site_坏_*.json"))), 1, "坏的要留着")
+        for p in (self.home / "site_history").glob("*.json"):
+            p.unlink()
+        (self.home / "site.json").write_text("坏", encoding="utf8")
+        with self.assertRaises(BadSite):
+            heal_site(self.home)
 
     def test_a_broken_price_list_falls_back_to_the_last_good_one(self):
         init(self.home)
@@ -198,6 +217,29 @@ class Looping(Folder):
         os.close(r)
         self.assertIsNone(json.loads(first)["nav"])
         self.assertEqual(json.loads(second)["nav"]["task"], w.sv.mover.job.task)
+
+    def test_without_a_watchdog_it_stops_the_robot_and_leaves(self):
+        w, lo = self.loop()
+        r, out = os.pipe()
+        os.environ["X2_WATCH_FD"] = str(out)
+        lo.heart = Heart()
+        w.sv.mover.go("shoes")
+        lo.once()
+        self.assertFalse(lo.stop)
+        os.close(r)
+        lo.heart.t = -9
+        lo.once()
+        self.assertTrue(lo.stop, "看护进程没了就不能继续无人看管地走")
+
+    @unittest.skipUnless(sys.platform == "linux", "抽象地址只有 Linux 有")
+    def test_only_one_program_may_command_the_robot(self):
+        name = f"x2test{os.getpid()}"
+        first = only_one(name)
+        self.assertIsNone(only_one(name, wait=0.3))
+        threading.Timer(0.3, first.close).start()
+        second = only_one(name, wait=5)
+        self.assertIsNotNone(second, "前一个退出后要能马上接上")
+        second.close()
 
     def test_daily_report_and_backup(self):
         with tempfile.TemporaryDirectory() as d:

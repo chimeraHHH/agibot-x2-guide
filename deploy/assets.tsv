@@ -1,0 +1,24 @@
+# 语音模型和运行库的下载清单。只放地址和校验值，文件本身不进仓库。
+# 路径	字节	sha256	地址（按顺序尝试。hf: 会依次试国内镜像和原站，pypi: 会依次试清华镜像和原站）
+models/paraformer-chuan/model.int8.onnx	238429929	53813ee1d41722cc6370a571c887e6d0b391d25b8312cf714a31af85ea603812	hf:csukuangfj/sherpa-onnx-paraformer-zh-int8-2025-10-07/model.int8.onnx
+models/paraformer-chuan/tokens.txt	75756	59aba8873a2ed1e122c25fee421e25f283b63290efbde85c1f01a853d83cb6e6	hf:csukuangfj/sherpa-onnx-paraformer-zh-int8-2025-10-07/tokens.txt
+models/sensevoice/model.int8.onnx	237115547	12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d	hf:csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/model.int8.onnx
+models/sensevoice/tokens.txt	315894	f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc	hf:csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/tokens.txt
+models/vad/silero_vad.onnx	1807522	a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28	hf:csukuangfj/vad/silero_vad.onnx
+models/matcha/model-steps-3.onnx	75717082	524286bf6cf11be74329ae1c682ac69e34d6860c2ea9fd1290319d561540b16a	hf:csukuangfj/matcha-icefall-zh-en/model-steps-3.onnx
+models/matcha/vocos-16khz-univ.onnx	53882848	b599142a1fb8ff03de3e84ac35ff537c619e56f4267a6fe894851a42844acf9e	https://modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010/resolve/master/vocos-16khz-univ.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-16khz-univ.onnx
+models/matcha/lexicon.txt	1400278	599efdcdaff4df2a123ce988c2cb90abcd59b919ef609ce36eb587d68b7ca2c0	hf:csukuangfj/matcha-icefall-zh-en/lexicon.txt
+models/matcha/tokens.txt	21146	77fee8e5e5dd96b3547119e6159292c648e99e065c54c97777722e3ce710b9a4	hf:csukuangfj/matcha-icefall-zh-en/tokens.txt
+models/matcha/espeak-ng-data/phondata	550424	4e0288957874029a8c3c9f41a8f517ad4bf18127046decbdd4b9d1d6807ce3a3	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/phondata
+models/matcha/espeak-ng-data/phonindex	39074	3ca7b8fa3b42624e4b0f152707e7a39245fce569aa99ea47c055d9e622fcf0c4	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/phonindex
+models/matcha/espeak-ng-data/phontab	55796	886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/phontab
+models/matcha/espeak-ng-data/intonations	2040	3f8af65fd3eda9759a10f021d61361c120871f463515229c925995c7f90918cc	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/intonations
+models/matcha/espeak-ng-data/en_dict	166944	71bd330ba8a2e3e8076e631508208ef49449d6147c17b7bd2b4b1e1468292e35	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/en_dict
+models/matcha/espeak-ng-data/cmn_dict	1566335	109aaa7708d3727382acb3ae41d8e2094a7e2bb9f651a81835be22a6f08071fe	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/cmn_dict
+models/matcha/espeak-ng-data/lang/gmw/en	140	4605d5330801de3641c6e366d15f129ea1f5ffbce8722642aba01ace07ab9c83	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/lang/gmw/en
+models/matcha/espeak-ng-data/lang/gmw/en-US	257	41534c2a22df5dd4f1052ff9e1a33a3ea7bff5a26b5c02bdad5ba8ddb7524704	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/lang/gmw/en-US
+models/matcha/espeak-ng-data/lang/sit/cmn	686	a130a38e3b622735c2401cb37f6719f46995e84a133729185cef9a543ec0b072	hf:csukuangfj/matcha-icefall-zh-en/espeak-ng-data/lang/sit/cmn
+wheels/sherpa_onnx-2.0.4-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl	4904123	632fd9867cc35c6fe2541574659b0377313769f0db1804286491b4501c55a36e	pypi:f4/c6/318f433462ab3a8a52e8ce057dfb253c1b96cf98a338fae39b9095f7e719
+wheels/sherpa_onnx_core-2.0.4-py3-none-manylinux2014_aarch64.whl	14456127	a3660eb06de68740740877fc9362ef871f2ea37f9bc4b9daf1b6309f5ede54a0	pypi:5a/70/2f2e7e829a55e445dd63ab1833e4fdb7853f22eb35d165dff7175356ffec
+wheels/sherpa_onnx-2.0.4-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl	5154475	d0616a24687c14d0e0edeb8345f16744065b6f5aa5cd5ddbb6c09ccf19e51177	pypi:5a/8a/8fc9903935f7f81c0a70e5b44a360337089e52dc29d056f4f7875584aa91
+wheels/sherpa_onnx_core-2.0.4-py3-none-manylinux2014_x86_64.whl	11797675	085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698	pypi:eb/49/72fc824414b42d3f0729f9b6ed7f43c1c506b085b0f927f6217ebcbe6c02

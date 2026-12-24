@@ -8,9 +8,11 @@ python3 -m pc2 doctor   体检        python3 -m pc2 --help 看全部
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -22,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import VERSION
-from .home import BadSite, init, read_site, read_store, set_pin, where
+from .home import BadSite, heal_site, init, read_site, read_store, set_pin, where
 
 TICK = 0.05
 # 运行日志里显示哪些事件，怎么写
@@ -59,13 +61,17 @@ class Heart:
 
     def beat(self, sv, now=False):
         if not self.f or (not now and time.monotonic() - self.t < 0.5):
-            return
+            return True
         self.t, m = time.monotonic(), sv.mover
         nav = {**m._packet(m.job), "line": [], "map": sv.robot.state.map_id or sv.site.get("map", {}).get("id")} if m.active else None
         try:
             self.f.write(json.dumps({"nav": nav}) + "\n")
         except (OSError, ValueError):
-            self.f = None  # 看护进程没了就自己接着跑
+            with contextlib.suppress(OSError):
+                self.f.close()
+            self.f = None
+            return False  # 看护进程没了。没人看着不能再走，收尾退出，由系统把两个一起拉起来
+        return True
 
 
 class Loop:
@@ -91,7 +97,8 @@ class Loop:
             self.sv.led.event("crash", self.sv._sid, why=f"{type(e).__name__}: {e}"[:200], where=traceback.format_exc()[-1500:], times=len(self.errors))
             if len(self.errors) == self.most and t - self.errors[0] < 60:
                 raise SystemExit(3) from e
-        self.heart.beat(self.sv)
+        if not self.heart.beat(self.sv):
+            self.stop = True
         used = time.monotonic() - t
         if used > 0.5 and t - self.slow_t > 60:
             self.slow_t = t
@@ -162,9 +169,11 @@ def save_day(home, led, site, kb, day=None):
 def start(home, sv, port, host="0.0.0.0"):
     """装上调试工具和网页。端口被占用就往后找。"""
     from .ops.setup import Setup
+    from .skills import Skills
     from .web.server import Web
 
     Setup(sv, home)
+    Skills(sv)
     for p in range(port, port + 10):
         try:
             web = Web(sv, home, p, host).start()
@@ -177,6 +186,20 @@ def start(home, sv, port, host="0.0.0.0"):
     raise BadSite(f"网页端口 {port} 到 {port + 9} 都被占用：{last}")
 
 
+def only_one(name="x2shop", wait=12.0):
+    """一台机器人上只许有一个导购程序在指挥。进程一没，占用自动解除，不会留下锁文件。"""
+    s, end = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), time.monotonic() + wait
+    while True:
+        try:
+            s.bind("\0" + name)  # 抽象地址按网络命名空间算，容器内外看到的是同一个
+            return s
+        except OSError:
+            if time.monotonic() > end:
+                s.close()
+                return None
+            time.sleep(0.2)  # 上一个可能正在收尾
+
+
 # ================= 子命令 =================
 def cmd_run(a, home):
     import random
@@ -187,8 +210,14 @@ def cmd_run(a, home):
     from .speech.client import Speech
 
     init(home)
-    site = read_site(home)
+    site, healed = heal_site(home)
     kb, note = read_store(home, site)
+    alone = only_one()
+    if not alone:
+        print("这台机器人上已经有一个导购程序在运行，同时指挥会打架。先 ./x2 stop", file=sys.stderr)
+        raise SystemExit(4)
+    boss = os.getppid() if os.environ.get("X2_WATCH_FD") else os.getpid()  # 要停就找看护进程，由它转告
+    (home / "logs/pid").write_text(str(boss), encoding="utf8")
     import rclpy
     from rclpy.signals import SignalHandlerOptions
 
@@ -200,6 +229,9 @@ def cmd_run(a, home):
     robot = RosRobot(site)
     voice = Speech(home, site, robot, ears=not a.deaf)
     sv = Service(site, kb, led, robot, voice, time.monotonic, rng=random.Random(), version=VERSION)
+    if healed:
+        led.event("site_fallback", why=healed)
+        sv._ticket("设备问题", healed, "", True)
     if note:
         led.event("store_fallback", why=note)
         sv._ticket("设备问题", f"店方资料有问题：{note}", "", True)
@@ -213,6 +245,7 @@ def cmd_run(a, home):
         web.close()
         robot.close()
         led.close()
+        alone.close()
 
 
 def cmd_sim(a, home):
@@ -293,7 +326,11 @@ def cmd_doctor(a, home):
     rows = []
     if not a.offline:
         try:
-            rows = Remote(home).login().ask("/api/doctor")
+            r = Remote(home).login()
+            rows = r.ask("/api/doctor")
+            while doctor.warming(rows, home):  # 刚启动，等各路数据到齐再下结论
+                time.sleep(2)
+                rows = r.ask("/api/doctor")
         except (OSError, BadSite):
             print("机器人程序没有在运行，只检查环境和文件。")
     if not rows:
@@ -348,13 +385,75 @@ def cmd_report(a, home):
     print(page, db, sep="\n")
 
 
+def cmd_skill(a, home):
+    """技能包：不经过对话，单独调用一个技能，等它做完并核验。"""
+    from . import skills
+
+    if a.name == "list":
+        for s in skills.table():
+            print(f"{s['name']:8} {s['title']}　{s['use']}")
+            if a.long:
+                print("".join(f"         {k}：{v}\n" for k, v in (("输入", "；".join(f"{x}={y}" for x, y in s["takes"].items()) or "无"), ("输出", s["gives"]), ("前置条件", s["before"]), ("失败处理", s["fails"]), ("核验方法", s["proof"]))))
+        print("\n用法：./x2 skill guide to=鞋区　　看说明：./x2 skill list --long　　全部自测：./x2 skill check")
+        return
+    if a.name == "check":
+        from .ops import skill_check
+
+        raise SystemExit(0 if skill_check.main(a.json) else 1)
+    bad = [x for x in a.args if "=" not in x]
+    if bad:
+        raise BadSite(f"参数写成 名称=内容，例如 to=鞋区。看不懂：{'、'.join(bad)}")
+    args = dict(x.split("=", 1) for x in a.args)
+    if a.sim:
+        from .ops import skill_check
+        from .ops.world import World
+
+        w = World()
+        skills.Skills(w.sv)
+        w.run(3)
+        got = skill_check.call(w, a.name, args)
+    else:
+        try:
+            r = Remote(home).login()
+            got = r.ask("/api/do", {"name": "skill", "args": {"skill": a.name, "args": args}})
+            if got["ok"]:
+                run = got["run"]
+                while (got := r.ask(f"/api/skill?run={run}"))["state"] == "running":
+                    time.sleep(0.5)
+        except OSError:
+            raise BadSite("机器人程序没有在运行。先 ./x2 start，或者加 --sim 用仿真机体试") from None
+    if "state" not in got:
+        print(f"✗ {got['why']}")
+        raise SystemExit(1)
+    print(json.dumps(got, ensure_ascii=False, indent=1) if a.json else skills.text(got))
+    raise SystemExit(0 if got["state"] == "ok" else 1)
+
+
+def cmd_backup(a, home):
+    from .home import backup
+
+    p = backup(home, a.file)
+    print(f"{p}\n里面有口令和账本，请妥善保管。恢复用 ./x2 restore {p}")
+
+
 def cmd_restore(a, home):
+    from .home import restore
+
+    try:
+        Remote(home).ask("/api/login", {"pin": "", "name": ""})
+        raise BadSite("机器人程序还在运行，先 ./x2 stop 再恢复")
+    except OSError:
+        pass
+    print(f"已恢复。原来的资料挪到了 {restore(home, a.file)}\n换了机器人的话，地图要重新建，点位要重新标。")
+
+
+def cmd_ready(a, home):
     """把自带语音助手还给机器人。"""
     import rclpy
     from aimdk_msgs.srv import MigrateSystemState
 
     rclpy.init(args=[])
-    node = rclpy.create_node("x2shop_restore")
+    node = rclpy.create_node("x2shop_ready")
     c = node.create_client(MigrateSystemState, "/aimdk_5Fmsgs/srv/MigrateSystemState")
     ok = False
     if c.wait_for_service(timeout_sec=5):
@@ -399,7 +498,15 @@ def main(argv=None):
     p.add_argument("--pin", default="")
     p.add_argument("--view", default="")
     add("report", cmd_report, "生成某天的日报和账本备份").add_argument("day", nargs="?", help="例如 2027-01-11，默认今天")
-    add("restore", cmd_restore, "恢复机器人自带的语音助手")
+    add("backup", cmd_backup, "备份场地资料、店方资料和账本").add_argument("file", nargs="?", default="", help="默认存到数据目录的 reports 里")
+    add("restore", cmd_restore, "从备份恢复").add_argument("file")
+    p = add("skill", cmd_skill, "单独调用一个技能，例如 skill guide to=鞋区")
+    p.add_argument("name", nargs="?", default="list", help="技能名；list 看清单，check 跑全部自测")
+    p.add_argument("args", nargs="*", help="名称=内容")
+    p.add_argument("--sim", action="store_true", help="用仿真机体，不连真机")
+    p.add_argument("--long", action="store_true", help="清单里带上输入输出和核验方法")
+    p.add_argument("--json", nargs="?", const="1", default="", help="输出 JSON；check 时写文件名")
+    add("ready", cmd_ready, "把自带语音助手还给机器人")
     a = ap.parse_args(argv)
     try:
         a.fn(a, where(a.home))

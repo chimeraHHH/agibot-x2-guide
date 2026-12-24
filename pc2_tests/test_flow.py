@@ -1,10 +1,13 @@
 """服务编排与自主带路：正常、边界和故障场景。时间由虚拟时钟推进。"""
 
+import json
 import os
+import random
 import tempfile
 import unittest
+from pathlib import Path
 
-from pc2.ops.world import World
+from pc2.ops.world import DEMO, World
 from pc2.robot.sim import Walker
 
 
@@ -524,6 +527,45 @@ class Flow(unittest.TestCase):
         self.lead(w)
         self.ended(w)
         self.assertTrue(w.led.verify()[0])
+
+
+class BeforeMarking(unittest.TestCase):
+    """现场还没标点，或者只标了一部分：顾客说什么都不能出程序异常，也不能答应带路到走不了的地方。"""
+
+    def shop(self, marked=()):
+        site = json.loads((DEMO / "site.json").read_text(encoding="utf8"))
+        for k, p in site["points"].items():
+            if k not in marked:
+                p.pop("x", None), p.pop("y", None)
+        site["paths"] = [p for p in site["paths"] if set(p[:2]) <= set(marked)]
+        w = World(seed=3, site=site)
+        w.run(3)
+        return w
+
+    def test_everything_people_say_is_survivable(self):
+        root = Path(__file__).parent
+        rows = lambda name: [x.split("\t") for x in (root / name).read_text(encoding="utf8").splitlines() if x and not x.startswith("#")]
+        texts = [x for r in rows("corpus.tsv") for x in r[:2]]
+        short = [x for r in rows("replies.tsv") for x in r[3].split()]
+        for marked in ((), ("home", "door", "w1", "coat")):
+            w, rng = self.shop(marked), random.Random(5)
+            for n, t in enumerate(texts + short):
+                with self.subTest(marked=marked, text=t):
+                    w.sv.hear(t, near=True, call=True)
+                    w.run(0.3)
+                    if n % 4 == 0:
+                        w.sv.hear(rng.choice(short), near=True)
+                        w.run(0.3)
+            self.assertFalse(w.led.events("crash"))
+
+    def test_the_tour_only_promises_places_it_can_reach(self):
+        w = self.shop()
+        w.sv.hear("带我逛一圈", near=True, call=True)
+        self.assertIn("慢慢逛", w.sv.dialog.last.text)
+        self.assertIsNone(w.sv.dialog.expect)
+        w = self.shop(("home", "door", "w1", "coat"))
+        w.sv.hear("带我逛一圈", near=True, call=True)
+        self.assertEqual(w.sv.dialog.expect["stops"], ["coat"])
 
 
 if __name__ == "__main__":

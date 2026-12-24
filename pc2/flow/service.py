@@ -66,7 +66,7 @@ class Service:
         self.wall = wall or getattr(clock, "wall", ledger.wall)
         self.cfg = {**DEFAULT, **site.get("service", {})}
         self.router = Router(site["points"], site["paths"], site.get("nav", {}).get("speed", 0.4))
-        self.setup = None  # 现场调试工具，由主程序装上
+        self.setup = self.skills = None  # 现场调试工具和技能包，由主程序装上
         self.mover = Mover(robot, self.router, site.get("nav"), now=clock, say=self._nav_say, log=self._nav_log, stamp=lambda: int(self.wall() * 1000))
         store = site.get("store", {})
         self.dialog = Dialog(kb, ledger.stock, coupon=self._coupon, today=lambda: datetime.fromtimestamp(self.wall(), CN).date(), rng=self.rng, robot=store.get("robot_name", "小安"), store=store.get("say_name") or store.get("name", "本店"), reach=self._reach)
@@ -145,6 +145,8 @@ class Service:
         job = self.mover.tick()
         if job:
             self._moved(job)
+        if self.skills:
+            self.skills.tick()
         self._gate()
         getattr(self, "_in_" + self.mode, lambda: None)()
         self._desk()
@@ -424,9 +426,9 @@ class Service:
             self._ticket("备货", f"取货码 {order['code']}：{names}，应付{order['due']}元", "cashier" if "cashier" in self.site["points"] else self.dialog.here, False)
         return done
 
-    def _ticket(self, kind, detail, place="", urgent=False):
+    def _ticket(self, kind, detail, place="", urgent=False, session=None):
         name = self.site["points"].get(place, {}).get("name", place)
-        tid = self.led.open_ticket(kind, detail, name, urgent, self._sid)
+        tid = self.led.open_ticket(kind, detail, name, urgent, session or self._sid)
         self.called.setdefault(tid, 0)
         return tid
 
@@ -1076,6 +1078,12 @@ class Service:
         if not self.setup:
             return {"ok": False, "why": "这台机器没有打开调试功能"}
         return self.setup.do(op, who, **args)
+
+    def staff_skill(self, skill, args=None, who=""):
+        """单独调用一个技能，返回编号；结果用编号来查。"""
+        if not self.skills:
+            return {"ok": False, "why": "技能包没有装上"}
+        return self.skills.start(skill, args, who)
 
     def staff_stand(self, who=""):
         self.robot.stand()

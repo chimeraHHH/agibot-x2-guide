@@ -1,46 +1,279 @@
 #!/usr/bin/env bash
-set -eo pipefail
-cd "$(dirname "$0")"
-root="$(pwd -P)"
-umask 077
-case "${1:-}" in
-  deploy)
-    shift
-    if [[ "$root" != /home/agi/aimdk/* ]]; then
-      echo '将解压目录放入 PC2 的 /home/agi/aimdk/，再执行 ./x2 deploy' >&2
-      exit 1
-    fi
-    exec podman exec -it --workdir "$root" "${X2_CONTAINER:-aimdk-dev}" ./x2 start "$@"
-    ;;
-  selftest) exec python3 -m unittest discover -s pc2_tests -t . -v ;;
-  check|--help|-h|"") exec python3 -m pc2 "${@:-check}" ;;
-  start|setup-asr|doctor|run|speak) ;;
-  *) echo '用法 ./x2 deploy | start | check | selftest | setup-asr | doctor | speak | run' >&2; exit 2 ;;
-esac
+# 导购机器人总入口，机器人和电脑上用同一个。./x2 help 看全部命令。
+# 程序目录（这里）和数据目录（~/x2shop）分开放，换版本不会动数据。
+set -euo pipefail
+app="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+home="${X2_HOME:-$HOME/x2shop}"
+export X2_HOME="$home" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+name="${X2_NAME:-x2shop}"
+own_image=x2shop:1
+unit="$HOME/.config/systemd/user/$name.service"
+sdk="${X2_SDK:-$HOME/aimdk}"
+maps=/agibot/data/var/MapManagerModule
 
-sdk="${X2_SDK_ROOT:-/home/agi/aimdk}"
-if [[ ! -r /opt/ros/humble/setup.bash || ! -r "$sdk/install/local_setup.bash" ]]; then
-  echo "请在已构建 AimDK 的 PC2 开发容器里运行。缺少 Humble 或 $sdk/install/local_setup.bash。" >&2
-  exit 1
-fi
-source /opt/ros/humble/setup.bash
-source "$sdk/install/local_setup.bash"
-cd "$root"
-setup_asr(){
-  env -u PYTHONPATH python3 -m venv .local/x2-asr || {
-    echo '容器中需要 python3-venv 或 python3.10-venv。' >&2; exit 1;
-  }
-  env -u PYTHONPATH .local/x2-asr/bin/python -m pip install --only-binary=:all: -r deploy/asr.txt
-  env -u PYTHONPATH .local/x2-asr/bin/python -c 'from faster_whisper import WhisperModel; WhisperModel("base",device="cpu",compute_type="int8")'
-  touch .local/x2-asr/ready
+say(){ printf '%s\n' "$*"; }
+step(){ printf '\n【%s】%s\n' "$1" "$2"; }
+warn(){ printf '! %s\n' "$*" >&2; }
+die(){ printf '✗ %s\n' "$*" >&2; exit 1; }
+quiet(){ "$@" >/dev/null 2>&1; }
+
+usage(){
+  cat <<'T'
+机器人上（SSH 登录开发计算单元 10.0.1.41）
+  ./x2 install         安装或升级，设置开机自启，最后体检
+  ./x2 start|stop|restart|status|logs
+  ./x2 doctor          体检：哪里不对、怎么办
+  ./x2 pin             换店员口令
+  ./x2 skill list      技能清单；./x2 skill 技能名 单独调用并等结果
+  ./x2 report [日期]   生成日报和账本备份
+  ./x2 backup / restore 文件    备份、恢复场地资料和账本（换机器人时用）
+  ./x2 ready           把自带语音助手还给机器人
+  ./x2 run             在前台运行，调试用
+  ./x2 image           把运行环境存成文件，重装时不用再联网构建
+  ./x2 uninstall       停用并移除，数据保留
+
+电脑上
+  ./x2 sim             仿真练习，浏览器打开店员台、看板和现场调试
+  ./x2 selftest        跑全部自动化测试
+  ./x2 pack            打机器人用的离线安装包（代码 + 模型 + 运行库）
+T
 }
-if [[ "$1" = setup-asr ]]; then setup_asr; exit; fi
-if [[ "$1" = start ]]; then
-  shift
-  for opt in "$@"; do
-    if [[ "$opt" = --mic && ! -e .local/x2-asr/ready ]]; then setup_asr; fi
+
+# ---------- 在哪里运行 ----------
+direct(){ [ -f "$home/direct" ]; }                      # 不用容器，直接在机器人系统里跑
+have_podman(){ command -v podman >/dev/null; }
+running(){ [ "$(podman inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; }
+installed(){ direct || { have_podman && quiet podman container exists "$name"; }; }
+units(){ command -v systemctl >/dev/null && quiet systemctl --user show-environment; }
+port_open(){ local p; p="$(cat "$home/logs/port" 2>/dev/null || true)"; [ -n "$p" ] && (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; }
+local_ips(){ awk '/32 host LOCAL/{print ip} {ip=$2}' /proc/net/fib_trie 2>/dev/null | sort -u; }
+
+box(){  # 容器参数，写进数组 args。取自智元 run.sh，只留用得到的
+  args=(--ipc=host --network=host --pid=host -e "HOME=$HOME" -e "X2_HOME=$home" -e TZ=Asia/Shanghai -w "$app"
+        -v "$app:$app:ro" -v "$home:$home:rw" -v /opt/ros:/opt/ros:ro)
+  local x gid
+  for x in "$HOME/.aima/env" "$sdk" "$maps" /etc/machine-id; do [ ! -e "$x" ] || args+=(-v "$x:$x:ro"); done
+  x="/usr/lib/aarch64-linux-gnu"; [ ! -d "$x" ] || args+=(-v "$x:/host-libs/aarch64-linux-gnu:ro")
+  if [ -d "$maps" ]; then  # 地图目录属于 1000 组，要换算成容器里的编号
+    gid="$(podman info --format '{{.Host.IDMappings.GIDMap}}' | grep -oE '\{[0-9]+ 1000 [0-9]+\}' | head -1 | grep -oE '[0-9]+' | head -1 || true)"
+    if [ -n "$gid" ]; then args+=(--group-add "$gid"); else warn "读地图目录的权限没有带进容器，重新定位会用推算的原点。见 ./x2 doctor"; fi
+  fi
+}
+
+inside(){  # 在运行环境里执行命令。机器人程序在跑就进同一个容器，没跑就临时开一个
+  local tty=(); [ ! -t 0 ] || [ ! -t 1 ] || tty=(-it)
+  if direct || ! have_podman || [ ! -r /opt/ros/humble/setup.bash ]; then
+    "$app/deploy/enter.sh" "$@"
+  elif running; then  # 换了新版本目录还没安装时，正在跑的仍是旧目录里的程序
+    local at; at="$(podman inspect -f '{{.Config.WorkingDir}}' "$name")"
+    podman exec ${tty[@]+"${tty[@]}"} "$name" "$at/deploy/enter.sh" "$@"
+  else
+    local args; box
+    podman run --rm ${tty[@]+"${tty[@]}"} "${args[@]}" "$(image_used)" "$app/deploy/enter.sh" "$@"
+  fi
+}
+
+python(){  # 电脑上用的 Python，至少 3.10
+  local p
+  for p in python3.12 python3.11 python3.13 python3.10 python3 /opt/homebrew/bin/python3.12; do
+    if quiet "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then echo "$p"; return; fi
   done
-  python3 -m pc2 doctor "$@"
-  exec python3 -m pc2 run "$@"
-fi
-exec python3 -m pc2 "$@"
+  die "需要 Python 3.10 或更新版本"
+}
+
+image_used(){ cat "$home/image" 2>/dev/null || echo "$own_image"; }
+
+# ---------- 安装 ----------
+cmd_install(){
+  local base="" boot=1 mode=box
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-start) boot=0 ;;
+      --direct) mode=direct ;;
+      --base) base="${2:?--base 后面写镜像名}"; shift ;;
+      *) die "不认识 $1。可用 --no-start（装好先不启动）、--direct（不用容器）、--base 镜像（换基础镜像）" ;;
+    esac; shift
+  done
+  [ "$(id -u)" != 0 ] || die "请用机器人自带的 agi 用户运行，不要用 root 或 sudo"
+  ! local_ips | grep -qx 10.0.1.40 || die "这里是运控计算单元（10.0.1.40），官方禁止在上面运行二次开发程序。请登录 10.0.1.41"
+  [ -r /opt/ros/humble/setup.bash ] || die "没有 /opt/ros/humble。这个命令要在机器人的开发计算单元上运行；电脑上练习用 ./x2 sim"
+  case "$app/" in "$HOME"/aimdk*) warn "程序放在 ~/aimdk 下，固件升级会被清掉。建议挪到 $HOME 下再装" ;; esac
+  [ -e "$sdk/version" ] || [ -d "$sdk/src/aimdk_msgs" ] || die "没有找到 SDK（$sdk）。请把和固件同版本的 SDK 解压到这里"
+  mkdir -p "$home"; chmod 700 "$home"
+  quiet stop_all || true
+  if [ "$mode" = direct ]; then : >"$home/direct"; else rm -f "$home/direct"; fi
+
+  step 1/6 "运行环境"
+  if direct; then say "直接在机器人系统里运行。固件升到 v1.2.0 后要改用容器：重新执行 ./x2 install"; else image "$base"; fi
+  step 2/6 "语音模型和运行库"
+  inside python3 -m pc2.ops.fetch "$home" --from "$app"
+  step 3/6 "SDK 消息"
+  inside "$app/deploy/msgs.sh" "$sdk"
+  step 4/6 "场地文件和口令"
+  inside python3 -m pc2 init
+  step 5/6 "开机自启"
+  direct || { quiet podman rm -f -t 12 "$name" || true; local args; box
+    podman create --name "$name" --log-driver k8s-file --log-opt max-size=20mb "${args[@]}" "$(image_used)" "$app/deploy/enter.sh" python3 -m pc2.watch >/dev/null; }
+  autostart
+  step 6/6 "启动和体检"
+  if [ "$boot" = 1 ]; then cmd_start && cmd_doctor || true; else say "已装好，没有启动。准备好后运行 ./x2 start"; fi
+}
+
+image(){
+  have_podman || die "没有 podman。可以加 --direct 直接在机器人系统里运行（仅限 v1.1.0 及以前的固件）"
+  if grep -qE '[[:space:]]$' /etc/subgid 2>/dev/null; then
+    die "/etc/subgid 行尾有空格，容器会缺权限。按官方文档修好再装：
+  sudo sed -i 's/[[:space:]]*\$//' /etc/subgid && podman system migrate"
+  fi
+  local use="${X2_IMAGE:-}" i
+  for i in "$use" "$own_image" agi/aimdk-dev:dev; do
+    if [ -n "$i" ] && [ -z "$1" ] && quiet podman image exists "$i"; then echo "$i" >"$home/image"; say "使用已有镜像 $i"; return; fi
+  done
+  if [ -z "$1" ] && [ -f "$app/image.tar" ]; then
+    say "载入离线镜像"; podman load -q -i "$app/image.tar" >/dev/null
+  else
+    say "构建运行环境，要联网，通常几分钟"
+    podman build --network=host -t "$own_image" ${1:+--build-arg "BASE=$1"} ${X2_MIRROR:+--build-arg "MIRROR=$X2_MIRROR"} "$app/deploy" >"$home/image.log" 2>&1 || { tail -15 "$home/image.log" >&2; die "没有构建成功，完整日志在 $home/image.log。确认机器人能上网后重试"; }
+  fi
+  echo "$own_image" >"$home/image"
+  say "运行环境准备好了"
+}
+
+autostart(){
+  local pre="" start stop
+  [ ! -x /usr/bin/agirun ] || pre="/usr/bin/agirun "    # 官方要求：自启程序要通过它进入 agi 沙盒
+  if direct; then
+    start="$pre$app/deploy/enter.sh python3 -m pc2.watch"; stop=""
+  else
+    start="$pre$(command -v podman) start --attach $name"; stop="ExecStop=$pre$(command -v podman) stop -t 12 $name"
+  fi
+  mkdir -p "$(dirname "$unit")"
+  cat >"$unit" <<T
+[Unit]
+Description=ANNA ABIGAL 导购机器人
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=$start
+$stop
+Restart=always
+RestartSec=5
+# 2 表示场地文件有错，反复重启没有用
+RestartPreventExitStatus=2
+TimeoutStopSec=30
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
+T
+  if ! units; then
+    warn "用不了 systemctl --user，没有设置开机自启。每次开机后要手动运行 ./x2 start"
+    return
+  fi
+  systemctl --user daemon-reload
+  systemctl --user enable "$name" >/dev/null 2>&1
+  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ] && ! quiet loginctl enable-linger; then
+    warn "没能打开“不登录也运行”。开机后可能要登录一次 SSH 程序才会起来，请重启机器人验证"
+  fi
+  say "开机后会自动运行"
+}
+
+# ---------- 启停 ----------
+stop_all(){
+  if units && [ -f "$unit" ]; then systemctl --user stop "$name" || true; fi
+  if ! direct && have_podman && running; then podman stop -t 12 "$name" >/dev/null; fi
+  # 不用容器时靠这里停；用容器时兜底，容器意外没了程序可能还在
+  local pid; pid="$(cat "$home/logs/pid" 2>/dev/null || true)"
+  if [ -n "$pid" ] && grep -qaE 'pc2(\.watch|.run)' "/proc/$pid/cmdline" 2>/dev/null; then
+    kill "$pid"; for _ in $(seq 120); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  fi
+}
+
+cmd_start(){
+  installed || die "还没有安装，先运行 ./x2 install"
+  if port_open; then say "已经在运行，网页端口 $(cat "$home/logs/port")"; return; fi
+  rm -f "$home/logs/port"
+  if units && [ -f "$unit" ]; then systemctl --user start "$name"
+  elif direct; then
+    mkdir -p "$home/logs"
+    nohup setsid "$app/deploy/enter.sh" python3 -m pc2.watch >>"$home/logs/run.log" 2>&1 </dev/null &
+  else podman start "$name" >/dev/null; fi
+  say "正在启动"
+  for _ in $(seq 90); do
+    if port_open; then say "已启动，网页端口 $(cat "$home/logs/port")"; return; fi
+    if units && [ -f "$unit" ]; then ! quiet systemctl --user is-failed "$name" || break
+    elif ! direct; then running || break; fi
+    sleep 1
+  done
+  warn "没有启动成功，最近的日志："; cmd_logs --tail 30 >&2 || true
+  return 1
+}
+
+cmd_logs(){
+  local n=200 follow=()
+  while [ $# -gt 0 ]; do
+    case "$1" in -f) follow=(-f) ;; --tail) n="${2:?--tail 后面写行数}"; shift ;; *) die "用法：./x2 logs [-f] [--tail 行数]" ;; esac; shift
+  done
+  if ! direct; then podman logs --tail "$n" ${follow[@]+"${follow[@]}"} "$name"
+  elif units; then journalctl --user -u "$name" -n "$n" -o cat --no-pager ${follow[@]+"${follow[@]}"}
+  else tail -n "$n" ${follow[@]+"${follow[@]}"} "$home/logs/run.log"; fi
+}
+
+cmd_doctor(){
+  if [ -r /opt/ros/humble/setup.bash ]; then host_check; fi
+  inside python3 -m pc2 doctor "$@"
+}
+
+host_check(){
+  say "安装"
+  local was
+  if ! installed; then say "  ✗ 还没有安装"; say "      → ./x2 install"; return; fi
+  if direct; then say "  ! 没有用容器"; say "      → 固件升到 v1.2.0 后必须用容器，重新执行 ./x2 install"
+  else
+    say "  ✓ 容器 $name，镜像 $(image_used)"
+    was="$(podman inspect -f '{{.Config.WorkingDir}}' "$name" 2>/dev/null || true)"
+    [ "$was" = "$app" ] || { say "  ! 正在用的程序在 $was，不是这个目录"; say "      → 要换成这个版本就运行 ./x2 install"; }
+    if grep -qE '[[:space:]]$' /etc/subgid 2>/dev/null; then say "  ✗ /etc/subgid 行尾有空格，容器会缺权限"; say "      → sudo sed -i 's/[[:space:]]*\$//' /etc/subgid && podman system migrate"; fi
+  fi
+  was="$(cat "$home/msgs/version" 2>/dev/null || true)"
+  [ "$was" = "$(cat "$sdk/version" 2>/dev/null || echo 未知)" ] || { say "  ✗ SDK 版本变了（装的是 ${was:-无}）"; say "      → 固件升级后要重新运行 ./x2 install"; }
+  if units && quiet systemctl --user is-enabled "$name"; then
+    if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then say "  ✓ 开机自动运行"
+    else say "  ! 开机自启已设置，但可能要登录一次才会运行"; say "      → 重启机器人验证；不行就让技术支持执行 loginctl enable-linger agi"; fi
+  else say "  ! 没有开机自启"; say "      → 开机后手动运行 ./x2 start"; fi
+  if port_open; then say "  ✓ 程序在运行，端口 $(cat "$home/logs/port")"; else say "  ! 程序没有在运行"; say "      → ./x2 start，或看 ./x2 logs"; fi
+}
+
+cmd_image(){
+  local i; i="$(image_used)"
+  podman save -q -o "$app/image.tar.part" "$i" && mv "$app/image.tar.part" "$app/image.tar"
+  say "已存到 $app/image.tar。重装或换机器人时放在程序目录里，安装就不用联网构建"
+}
+
+cmd_uninstall(){
+  stop_all
+  if units && [ -f "$unit" ]; then quiet systemctl --user disable "$name" || true; fi
+  rm -f "$unit"; ! units || systemctl --user daemon-reload
+  ! have_podman || quiet podman rm -f "$name" || true
+  say "已移除。场地资料、账本和模型还在 $home"
+}
+
+need(){ installed || die "还没有安装，先运行 ./x2 install"; }
+case "${1:-help}" in
+  install) shift; cmd_install "$@" ;;
+  start) cmd_start ;;
+  stop) need; stop_all; say "已停止。自带语音助手没有恢复，需要时运行 ./x2 ready 或重启机器人" ;;
+  restart) need; stop_all; cmd_start ;;
+  logs) need; shift; cmd_logs "$@" ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  image) need; cmd_image ;;
+  uninstall) cmd_uninstall ;;
+  run) shift; need; ! running || die "已经在后台运行。先 ./x2 stop 再前台调试"; inside python3 -m pc2 run "$@" ;;
+  status|init|pin|report|backup|restore|ready|skill)
+    if [ -r /opt/ros/humble/setup.bash ]; then inside python3 -m pc2 "$@"; else cd "$app"; exec "$(python)" -m pc2 "$@"; fi ;;
+  sim) cd "$app"; exec "$(python)" -m pc2 "$@" ;;
+  selftest) shift; cd "$app"; exec "$(python)" -W ignore -m unittest discover -s pc2_tests -t . "$@" ;;
+  pack) shift; cd "$app"; exec "$(python)" -m pc2.ops.pack "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

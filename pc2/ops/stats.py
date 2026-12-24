@@ -98,7 +98,7 @@ def kpi(led, since, until, cost=None) -> dict:
     hands = [e for k in ("manual_on", "staff_pause", "fault_on") for e in g(k)]
     trips = []
     for e in g("nav_end"):
-        if e.get("purpose") in ("返回", "调度"):
+        if e.get("purpose") != "带路":  # 返回、调度、试走和单独调用技能都不算顾客带路
             continue
         a, b = e["ts"] - e["seconds"], e["ts"]
         touched = [h["id"] for h in hands if a <= h["ts"] <= b + 1]
@@ -110,18 +110,20 @@ def kpi(led, since, until, cost=None) -> dict:
     answers = [e for e in g("answer") if e["reply"] not in ("arrived",)]
     unknown = [e for e in answers if e["reply"] == "unknown"]
     # ---- 接待 ----
+    demo = {r["id"] for r in led.db.execute("select id from session where source='skill' and started>=? and started<?", (since, until))}  # 技能单独调用产生的记录
     opened_s, closed_s = g("session_open"), g("session_close")
+    opened_s = [e for e in opened_s if e["session"] not in demo]
     engaged = [e for e in closed_s if e["turns"] > 0]
     greets = g("greet")
     talked = {e["session"] for e in g("heard")}
     # ---- 订单、券、工单 ----
-    orders = [o for o in led.orders(since=since) if o["created"] < until]
+    orders = [o for o in led.orders(since=since) if o["created"] < until and o["session"] not in demo]
     states = Counter(o["state"] for o in orders)
     paid = [o for o in orders if o["paid"]]
-    tickets = [dict(r) for r in led.db.execute("select * from ticket where created>=? and created<? order by id", (since, until))]
+    tickets = [dict(r) for r in led.db.execute("select * from ticket where created>=? and created<? order by id", (since, until)) if r["session"] not in demo]
     served = [t for t in tickets if t["kind"] != "备货"]
     waits = [t["taken"] - t["created"] for t in served if t["taken"]]
-    coupons = [dict(r) for r in led.db.execute("select * from coupon where created>=? and created<?", (since, until))]
+    coupons = [dict(r) for r in led.db.execute("select * from coupon where created>=? and created<?", (since, until)) if r["session"] not in demo]
     rec = Counter(s for e in answers if e["topic"] in RECOMMEND for s in e["skus"])
     sold = Counter()
     for o in paid:

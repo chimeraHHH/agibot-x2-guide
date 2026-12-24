@@ -305,6 +305,7 @@ class SimRobot(B.Robot):
 
     def gesture(self, name):
         self.gestures.append((self.body.clock(), name))
+        self.maps.append({"type": "log", "kind": "gesture", "data": {"name": name, "ok": True, "code": 0}})
 
     def face(self, name):
         self.faces.append(name)

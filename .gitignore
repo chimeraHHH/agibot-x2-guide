@@ -32,3 +32,4 @@ routes.json
 routes.*.json
 !deploy/routes.template.json
 !pc2/demo/site.json
+dist/

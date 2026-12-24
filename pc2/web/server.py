@@ -24,10 +24,11 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .. import kb as kbmod
 from ..ledger import STATE_NAME, day_start
+from .. import skills
 from ..ops import doctor, report, stats
 
 HERE = Path(__file__).parent
-STAFF = {"order", "ticket", "pause", "resume", "stop", "go", "quiet", "open", "say", "volume", "locate", "stand", "stock", "coupon", "note", "finish", "ask", "place_ok", "setup"}
+STAFF = {"order", "ticket", "pause", "resume", "stop", "go", "quiet", "open", "say", "volume", "locate", "stand", "stock", "coupon", "note", "finish", "ask", "place_ok", "setup", "skill"}
 PAGES = {"/": "app.html", "/board": "board.html", "/setup": "setup.html"}
 PARTS = {"/base.css": "text/css; charset=utf-8", "/base.js": "text/javascript; charset=utf-8"}
 SHEETS = {"店方资料.xlsx", "商品.csv", "问答.csv", "设施.csv", "商户.csv", "活动.csv", "读法.csv"}
@@ -346,6 +347,10 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/doctor":
             self._need("staff")
             self._send(200, doctor.running(self.web.sv, self.web.home))
+        elif u.path == "/api/skill":
+            self._need("staff")
+            runs = self.web.sv.skills.runs if self.web.sv.skills else {}
+            self._send(200, runs.get(int(q["run"])) or {} if q.get("run", "").isdigit() else {"skills": skills.table(), "runs": list(runs.values())[::-1]})
         elif u.path == "/api/map.png":
             self._need("staff")
             png = self.web.home / "map.png"

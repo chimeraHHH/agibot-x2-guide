@@ -196,11 +196,15 @@ class KB:
         if price <= 0 or (sale is not None and not 0 < sale <= price):
             raise ValueError("价格或活动价不合理")
         colors = [L.COLOR_WORD.get(clean(c)) or next((L.COLOR_WORD[w] for w in sorted(L.COLOR_WORD, key=len, reverse=True) if len(w) > 1 and w in clean(c)), None) or next((L.COLOR_WORD[w] for w in clean(c) if w in L.COLOR_WORD), c) for c in tables.split(r.get("颜色", ""))]
+        alias = tables.split(r.get("别名", ""))
+        vague = [a for a in alias if a in L.CATEGORY or a in L.CATEGORY_WORD.values()]
+        if vague:  # “手提包”这样的品类名当别名，顾客一说包就只会想到这一款
+            self._bad("商品", r, f"别名“{'、'.join(vague)}”是品类名，太笼统，没有采用")
         self.items[sku] = Item(
             sku=sku, name=r["名称"], category=r["品类"], group=L.group_of(r["品类"]), price=price, sale=sale,
             colors=list(dict.fromkeys(colors)), color_name=r.get("颜色", ""), sizes=parse_sizes(r.get("尺码库存", "")),
             material=r.get("材质", ""), tags=_tags(r), pitch=r.get("卖点", "").strip("。 "), care=r.get("洗护", "").strip("。 "),
-            spot=r.get("货位", ""), alias=tables.split(r.get("别名", "")), rank=int(float(r.get("主推") or 0)),
+            spot=r.get("货位", ""), alias=[a for a in alias if a not in vague], rank=int(float(r.get("主推") or 0)),
             on=(r.get("上架") or "是").casefold() in YES, match=[s.upper() for s in tables.split(r.get("搭配款号", ""))],
         )
 

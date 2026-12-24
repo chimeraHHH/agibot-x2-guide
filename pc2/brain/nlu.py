@@ -339,6 +339,8 @@ class NLU:
                     it.remove(n)
 
         s = m.slots
+        if m.skus and m.qty and not it and not re.search(r"吗|么|多少|几|够|行|哪|想|看", text):
+            it.append("order")  # “驼色大衣M码一件”，报了款名和件数就是要买
         if m.skus and re.search(r"就要|我要(?!看|试|问)|要买|^买|拿一|来一|要了|再加|再要|再拿|加上", text) and not re.search(r"吗|么|多少|看看|哪", text):
             drop("recommend")
             if "order" not in it:

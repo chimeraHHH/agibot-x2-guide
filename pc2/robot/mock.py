@@ -91,7 +91,7 @@ class Mock:
         self.p_focus = pub(msg.FocusResponse, "/aima/hal/audio/focus_response", q(rel, tl, 5))
         self.p_play = pub(msg.PlayStateChange, "/aima/hal/audio/play_state", q(be, tl, 5))
         self.p_mic = pub(msg.AudioCapture, "/aima/hal/audio/capture", q(rel, vol, 20))
-        self.holder, self.alarm_until = "", 0.0
+        self.holder, self.alarm_until, self.bad = "", 0.0, 0
 
     def _wrap(self, name, fn):
         def serve(req, res):
@@ -109,6 +109,7 @@ class Mock:
     def on_nav(self, m):
         yaw = 2 * math.atan2(m.target_pose.pose.orientation.z, m.target_pose.pose.orientation.w)
         if m.pnc_mode != 0 or m.task_type != 2 or int(m.map_id) != self.map_id or m.target_pose.header.frame_id != "map":
+            self.bad += 1
             self.node.get_logger().error("导航请求字段不对，忽略")
             return
         line = [(p.x, p.y) for p in m.reference_line]
@@ -273,7 +274,7 @@ class Mock:
             self.p_sys.publish(y)
             from std_msgs.msg import String
 
-            self.p_state.publish(String(data=json.dumps({"x": round(b.x, 2), "y": round(b.y, 2), "status": b.status, "walked": round(b.walked, 2), "audio": self.audio["bytes"], "calls": self.calls[-12:], "log": b.log[-6:]}, ensure_ascii=False)))
+            self.p_state.publish(String(data=json.dumps({"x": round(b.x, 2), "y": round(b.y, 2), "status": b.status, "walked": round(b.walked, 2), "audio": self.audio["bytes"], "calls": self.calls[-12:], "log": b.log[-6:], "bad": self.bad}, ensure_ascii=False)))
 
     def _perceive(self, stamp):
         b = self.body

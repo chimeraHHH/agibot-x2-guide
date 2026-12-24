@@ -58,6 +58,7 @@ class Faults:
     stop_deaf: bool = False  # 停止请求无效（最坏情况）
     fake_finish: bool = False  # 没到就报完成
     mute: bool = False  # 语音播放失败
+    stubborn: bool = False  # 被东西挡住后一直报“受阻”，不自己恢复也不报走不通
 
 
 @dataclass
@@ -78,6 +79,7 @@ class Body:
     charging: bool = False
     has_rear: bool = True
     strict: bool = False  # 重定位要求估计位置大致正确
+    planner: object = None  # 不带指引线时的全局规划：(起点, 终点) → 折线
 
     def __post_init__(self):
         self.task = None
@@ -87,6 +89,7 @@ class Body:
         self.blocked_t = None
         self.walked = 0.0
         self.touched = False
+        self.lied = 0  # 谎报过几次到达
         self.log: list = []
 
     # ---- 导航请求 ----
@@ -104,7 +107,7 @@ class Body:
                 self.task = {**task, "line": []}
                 self._set(B.FAILED)
                 return
-            line = [tuple(p) for p in task["line"]] or [(self.x, self.y), (task["x"], task["y"])]
+            line = [tuple(p) for p in task["line"]] or (self.planner and self.planner((self.x, self.y), (task["x"], task["y"]))) or [(self.x, self.y), (task["x"], task["y"])]
             self.task = {**task, "path": line, "i": 0, "free": not task["line"]}
             self.blocked_t = None
             self._set(B.RUNNING)
@@ -152,7 +155,7 @@ class Body:
             if self.busy:
                 self._set(B.FAILED)
             return
-        if not self.busy or self.status == B.PAUSED or f.remote or f.lost:
+        if not self.busy or self.status == B.PAUSED or f.remote or self.slam != 3:
             self.speed = 0.0
             if self.busy and f.remote:
                 self._set(B.FAILED)
@@ -174,7 +177,7 @@ class Body:
                 self._set(B.FINISHED)
             return
         if self.faults.fake_finish and i > len(path) // 3:
-            self.speed = 0.0
+            self.speed, self.lied = 0.0, self.lied + 1
             self._set(B.FINISHED)
             return
         tx, ty = path[i]
@@ -190,7 +193,7 @@ class Body:
                 self._set(B.GOAL_WAIT if gx < 1.0 else 15)
             elif t["free"]:
                 self._detour(thing)
-            elif waited < 6:
+            elif waited < 6 or self.faults.stubborn:
                 self._set(12)
             elif waited < 12:
                 self._set(21)

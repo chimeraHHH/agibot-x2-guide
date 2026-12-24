@@ -14,10 +14,11 @@ from .route import Router, RouteError, dense
 
 DEFAULT = {
     "speed": 0.4, "speed_max": 0.6, "radius": 0.35, "goal_tol": 0.6, "near_tol": 1.3,
-    "ack_s": 1.2, "resend": 4, "block_say_s": (2.0, 9.0, 20.0), "block_max_s": 35.0, "recover_max_s": 40.0,
+    "ack_s": 1.2, "resend": 4, "block_say_s": (2.0, 9.0, 20.0), "block_max_s": 35.0, "thing_max_s": 10.0, "recover_max_s": 40.0,
     "still_s": 10.0, "retries": 2, "follow_lost_s": 4.0, "follow_wait_s": 30.0, "pose_stale_s": 1.5,
-    "slow_factor": 4.0, "use_line": True, "battery_min": 12,
+    "slow_factor": 4.0, "use_line": True, "battery_min": 12, "locate_s": 25.0,
 }
+PLAIN_MAX = 150  # 基线等多久算失败，秒
 POLITE = ("不好意思，借过一下，谢谢。", "麻烦让一下，机器人要通过，谢谢您。", "前面过不去了，请帮忙让一让，谢谢。")
 
 
@@ -53,6 +54,8 @@ class Job:
     retry_t: float = 0.0
     stop_out: tuple | None = None
     paused_s: float = 0.0
+    plain: bool = False  # 对照测试的基线走法
+    resumed: float = -1e9  # 上次我们自己请求继续的时间
 
 
 class Mover:
@@ -100,7 +103,8 @@ class Mover:
             out.append("收不到当前位置")
         return out
 
-    def go(self, goal: str, follow=False, purpose="") -> tuple[Job | None, str]:
+    def go(self, goal: str, follow=False, purpose="", plain=False) -> tuple[Job | None, str]:
+        """plain：对照测试的基线，照智元官方示例直接用导航接口，不加本程序的任何补救。"""
         if self.active:
             return None, "正在走另一段路"
         if self.closed:
@@ -113,7 +117,7 @@ class Mover:
         except RouteError as e:
             return None, str(e)
         self.stale = None  # 新任务会顶掉旧任务
-        self.job = Job(goal, follow, purpose, self.now(), plan, use_line=self.cfg["use_line"])
+        self.job = Job(goal, follow, purpose, self.now(), plan, use_line=self.cfg["use_line"] and not plain, plain=plain)
         self._launch()
         return self.job, ""
 
@@ -141,7 +145,7 @@ class Mover:
             j.hold[why] = began
             return False
         j.paused_s += self.now() - began
-        j.state, j.block_t, j.still_t, j.lost_t = "run", None, None, None
+        j.state, j.block_t, j.still_t, j.lost_t, j.resumed = "run", None, None, None, self.now()
         self._send(B.RESUME)
         self.log("nav_resume", goal=j.goal, why=why, waited=round(self.now() - began, 1))
         return True
@@ -177,17 +181,19 @@ class Mover:
                 self._relaunch()
             return None
         why = self.blockers(starting=False)
+        hard = [w for w in why if "定位" not in w and "位置" not in w]
+        if hard:
+            self._stop("interrupted", "、".join(hard))
+            return None
+        if j.plain:
+            return self._bare(j, now)
         if why:
-            hard = [w for w in why if "定位" not in w and "位置" not in w]
-            if hard:
-                self._stop("interrupted", "、".join(hard))
-                return None
             if j.state != "hold":
                 self.pause("locate")
                 self.say("请稍等，我确认一下位置。", "locate")
         elif "locate" in j.hold:
             self.resume("locate")
-        if "locate" in j.hold and now - j.hold["locate"] > 12:
+        if "locate" in j.hold and now - j.hold["locate"] > self.cfg["locate_s"]:  # 这段时间里编排层会原地重新定位
             self._stop("failed", "定位丢失")
             return None
         if j.state == "hold":
@@ -195,6 +201,18 @@ class Mover:
         if not j.acked:
             return self._unacked(j, now)
         return self._running(j, now)
+
+    def _bare(self, j, now):
+        """基线：请求只发一次，之后只看反馈。不请人让路、不重试、不核对位置；急停、摸头、遥控接管照常有效。"""
+        if j.state == "hold":
+            return self._holding(j, now)
+        if j.status == B.FINISHED:
+            return self._finish("arrived", "")
+        if j.status == B.FAILED:
+            return self._finish("failed", B.STATUS_NAME[B.FAILED])
+        if now - j.begun - j.paused_s > PLAIN_MAX:
+            self._stop("failed", f"{PLAIN_MAX} 秒没有走到")
+        return None
 
     def _running(self, j, now):
         st, pose, c = j.status, self.robot.state.pose, self.cfg
@@ -210,6 +228,10 @@ class Mover:
                 return None
         elif st == B.GOAL_ABORT:
             return self._again(j, "目标点被占用")
+        if st == B.PAUSED and now - j.resumed < 5:  # 刚请求过继续，反馈还没变。请求可能丢了，补发
+            if now - j.sent > 0.8:
+                self._send(B.RESUME)
+            return None
         if st == B.PAUSED:
             # 不是我们暂停的：有人在 App 或遥控器上暂停
             j.hold["external"] = now
@@ -255,7 +277,7 @@ class Mover:
             j.polite += 1
         if st == B.UNKNOWN or st == B.RUNNING:
             self._ask(j, now)
-        if waited > c["block_max_s"]:
+        if waited > c["thing_max_s" if st in B.BLOCK and not human else "block_max_s"]:  # 人会让开，东西不会，早点换路
             if d <= c["near_tol"]:
                 self._stop("near", "目标旁边有人或物，停在旁边")
                 return None
@@ -341,7 +363,8 @@ class Mover:
             j.plan = self._plan(j.goal, j.avoid)
         except RouteError:
             try:
-                j.plan = self._plan(j.goal, set())  # 没有别的路，原路再试
+                j.plan = self._plan(j.goal, set())  # 没有别的路，不再带指引线，让导航自己绕开
+                j.use_line = False
             except RouteError as e:
                 self._finish("failed", str(e))
                 return

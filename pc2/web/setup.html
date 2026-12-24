@@ -108,6 +108,13 @@ details[open] summary::after{content:"收起"}
       <div class="row gap"><select id="w-n" aria-label="遍数"><option value="1">每个点位走 1 遍</option><option value="3">每个点位走 3 遍</option><option value="5">每个点位走 5 遍</option><option value="10">每个点位走 10 遍</option></select><button id="w-all" class="fit">全部走一遍</button></div>
       <p class="note">安全员拿好遥控器跟在旁边。每走完一趟会自动记录用时和偏差。</p>
       <div id="judge"></div>
+      <h2>对照测试</h2>
+      <div class="card">
+        <p class="note" style="margin-top:0">同样的布置，基线和本程序各走几趟，结果进报告。基线照官方示例直接导航：不请人让路，不重试。摸头和急停照样有效。</p>
+        <select id="v-case" aria-label="现场布置"></select>
+        <div class="row gap"><button id="v-plain">基线走一趟</button><button id="v-ours" class="main">本程序走一趟</button></div>
+        <table id="versus" class="gap"></table>
+      </div>
       <h2>验收表</h2>
       <div class="card" style="overflow-x:auto"><table id="sum"></table></div>
       <h2>最近几趟</h2>
@@ -290,9 +297,12 @@ function drawWalk(s) {
   const last = [...s.walks].reverse().find(w => w.judge == null);
   keep("judge", [last, s.walking], () => last && !s.walking ? el("div", { class: "card" }, el("b", {}, `${name(last.goal)}：${last.ok ? "走到了" : "没走到"}`), el("p", { class: "note", style: "margin:4px 0 0" }, last.ok ? `用时 ${last.seconds} 秒，走了 ${last.meters} 米，定位显示偏差 ${last.error} 米、朝向差 ${last.turn} 度` : last.why),
     el("div", { class: "row gap" }, el("input", { id: "cm", inputmode: "numeric", placeholder: "量一下实际偏差，厘米", "aria-label": "实际偏差厘米" })), el("div", { class: "row gap" }, el("button", { class: "bad", onclick: e => act("judge", { ok: false, cm: $("cm").value }, "已记为不合格", e.target) }, "不合格"), el("button", { class: "main", onclick: e => act("judge", { ok: true, cm: $("cm").value }, "已记为合格", e.target) }, "合格"))) : null);
+  choose("v-case", s.cases.map(c => [c, c]));
+  const pair = x => x.n ? `${x.ok}/${x.n}${x.s != null ? `，${Math.round(x.s)} 秒` : ""}` : "还没走", versus = Object.entries(s.versus);
+  keep("versus", versus, () => versus.length ? [el("tr", {}, ["现场布置", "基线", "本程序"].map(t => el("th", {}, t))), ...versus.map(([c, v]) => el("tr", {}, [c, pair(v.plain), pair(v.ours)].map(t => el("td", {}, t))))] : null);
   const rows = Object.entries(s.sum);
   keep("sum", rows, () => [el("tr", {}, ["点位", "次数", "走到", "一次走到", "最大偏差"].map(t => el("th", {}, t))), ...(rows.length ? rows.map(([k, v]) => el("tr", {}, [name(k), v.n, v.ok, v.first, v.error == null ? "" : v.error.toFixed(2) + " 米"].map(t => el("td", {}, String(t))))) : [el("tr", {}, el("td", { colspan: 5 }, "还没有试走"))])]);
-  keep("walks", s.walks, () => s.walks.length ? [...s.walks].reverse().map(w => el("div", { class: "item" }, el("span", { class: "lv " + (w.ok ? "ok" : "bad") }, w.ok ? "走到" : "没走到"), el("div", {}, name(w.goal), el("small", {}, w.ok ? `${w.seconds} 秒，偏差 ${w.error} 米${w.attempts > 1 ? `，试了 ${w.attempts} 次` : ""}${w.blocks ? `，遇障 ${w.blocks} 次` : ""}` : w.why)), w.judge == null ? null : el("span", { class: "tag " + (w.judge ? "good" : "bad"), style: "flex:none" }, (w.judge ? "合格" : "不合格") + (w.cm != null ? ` ${w.cm} 厘米` : "")))) : el("p", { class: "note", style: "margin:0" }, "还没有试走"));
+  keep("walks", s.walks, () => s.walks.length ? [...s.walks].reverse().map(w => el("div", { class: "item" }, el("span", { class: "lv " + (w.ok ? "ok" : "bad") }, w.ok ? "走到" : "没走到"), el("div", {}, name(w.goal) + (w.case ? `，${w.case}，${w.plain ? "基线" : "本程序"}` : ""), el("small", {}, w.ok ? `${w.seconds} 秒，偏差 ${w.error} 米${w.attempts > 1 ? `，试了 ${w.attempts} 次` : ""}${w.blocks ? `，遇障 ${w.blocks} 次` : ""}` : w.why)), w.judge == null ? null : el("span", { class: "tag " + (w.judge ? "good" : "bad"), style: "flex:none" }, (w.judge ? "合格" : "不合格") + (w.cm != null ? ` ${w.cm} 厘米` : "")))) : el("p", { class: "note", style: "margin:0" }, "还没有试走"));
 }
 const ACTS = [["wave", "挥手"], ["shake", "握手"], ["raise", "举手"], ["clap", "鼓掌"], ["bye", "再见"], ["heart", "比心"], ["show", "指引"], ["bow", "鞠躬"]];
 $("acts").append(...ACTS.map(([k, t]) => el("button", { onclick: e => act("gesture", { name: k }, "已发给机器人，看它有没有动", e.target) }, t)));
@@ -337,6 +347,9 @@ $("p-add").onclick = async e => { const n = $("p-new").value.trim(); if (!n) ret
 $("p-way").onclick = e => act("mark", {}, "已标好途经点", e.target);
 $("l-add").onclick = e => act("link", { a: $("l-a").value, b: $("l-b").value }, "已连上", e.target);
 $("undo").onclick = e => confirm("撤销最近一次改动？") && act("undo", {}, "已撤销", e.target);
+const run2 = plain => e => act("walk", { point: $("w-goal").value, case: $("v-case").value, plain }, "出发了", e.target);
+$("v-plain").onclick = run2(true);
+$("v-ours").onclick = run2(false);
 $("w-go").onclick = e => act("walk", { point: $("w-goal").value }, "出发了", e.target);
 $("w-all").onclick = e => confirm("机器人会连续走动。安全员拿好遥控器了吗？") && act("round", { rounds: +$("w-n").value }, "开始", e.target);
 $("listen").onchange = e => act("listen", { on: e.target.checked }, e.target.checked ? "对机器人说句话试试" : "已关闭");

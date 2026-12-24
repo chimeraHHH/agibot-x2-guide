@@ -97,6 +97,21 @@ class FromBlank(Base):
         self.do(w, "judge", ok=True, cm=12)
         self.assertEqual(w.last("walk_judge")["cm"], 12)
 
+        self.do(w, "walk", ok=False, point="shoes", plain=True)  # 没选现场布置，不知道和谁比
+        for plain, goal in ((True, "shoes"), (False, "home")):
+            self.do(w, "walk", point=goal, plain=plain, case="一切正常")
+            w.run(60, until=lambda: not w.sv.mover.active)
+            w.run(1)
+        w.setup.look()
+        w.run(2)  # 页面数据有人看才更新
+        look = w.setup.look()
+        self.assertEqual({k: (v["n"], v["ok"]) for k, v in look["versus"]["一切正常"].items()}, {"plain": (1, 1), "ours": (1, 1)})
+        self.assertEqual(sum(x["n"] for x in look["sum"].values()), 4)  # 对照那几趟不算进验收表
+        from pc2.ops import report
+        page = report.html(w.led, 0, w.sv.wall() + 1, w.sv.site, w.sv.kb, "测试")
+        for t in ("现场试走", "现场对照测试", "1/1，100%"):
+            self.assertIn(t, page)
+
         w.sv.staff_open(True)
         w.run(2)
         w.walk_in()
@@ -257,8 +272,13 @@ class Exam(Base):
         self.assertEqual((x["i"], x["done"][1]["ok"], x["done"][1]["first"]), (2, True, False))
         self.do(w, "exam", action="skip")
         self.assertIn("一次听懂 1/3，重说后 2/3", w.setup._exam_text())
+        self.heard(w, "嗯", x["items"][3]["say"])  # 主识别器没听清，副识别器听清了
+        self.assertEqual([(e["ok"], e["first"], e["solo"], e["tries"]) for e in w.events("exam_done")], [(True, True, True, 1), (True, False, False, 2), (False, False, False, 0), (True, True, False, 1)])
+        from pc2.ops.stats import field
+        got = field(w.led, 0, 9e12)["heard"]["武汉话"]
+        self.assertEqual((got["n"], got["first"], got["ok"], got["solo"], got["speakers"]), (4, 2, 3, 1, {"小王"}))
         self.do(w, "exam", action="stop")
-        self.assertEqual(len(w.events("exam")), 3)
+        self.assertEqual(len(w.events("exam")), 4)
         self.assertEqual(w.last("exam")["speaker"], "小王")
         self.assertGreater(n, 15)
         self.assertFalse(w.events("heard"))  # 测试的话不算顾客咨询

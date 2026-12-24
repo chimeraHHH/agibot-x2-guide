@@ -315,7 +315,7 @@ class RosRobot(B.Robot):
             return
         s.seen["task"] = t
         s.task_state = int(m.main_state)
-        s.map_id, s.map_name = str(m.loc_map_id), m.loc_map_name
+        s.map_id, s.map_name = str(m.loc_map_id or ""), m.loc_map_name  # 没定位时编号是 0，当作没有，停车请求才会带上本店地图编号
         want = str(self.site.get("map", {}).get("id", "") or "")
         right = not want or s.map_id == want
         if int(m.slam_state) == 3 and not right and self.state.slam != -1:

@@ -165,6 +165,44 @@ def kpi(led, since, until, cost=None) -> dict:
     return out
 
 
+def versus(walks):
+    """对照测试：同一种现场布置下，基线和本程序各走到几趟。人工判不合格的不算走到。"""
+    box: dict = {}
+    for w in walks:
+        if w.get("case"):
+            a = box.setdefault(w["case"], {"plain": [0, []], "ours": [0, []]})["plain" if w.get("plain") else "ours"]
+            a[0] += 1
+            if w["ok"] and w.get("judge") is not False:
+                a[1].append(w["seconds"])
+    return {case: {who: {"n": n, "ok": len(sec), "s": quantile(sec, 0.5)} for who, (n, sec) in v.items()} for case, v in box.items()}
+
+
+def field(led, since, until):
+    """现场测试：试走、对照、听力。都是队员在手机“现场调试”里做的，不算营业数据。"""
+    judged = {e["walk"]: e for e in led.events(("walk_judge",), since, until + 3600)}
+    walks = [{**e, "judge": judged.get(e["id"], {}).get("ok"), "cm": judged.get(e["id"], {}).get("cm")} for e in led.events(("walk_test",), since, until)]
+    points: dict = {}
+    for w in walks:
+        if not w.get("case"):
+            a = points.setdefault(w["goal"], {"n": 0, "ok": 0, "first": 0, "error": [], "judged": 0, "good": 0, "cm": []})
+            a["n"] += 1
+            a["ok"] += bool(w["ok"])
+            a["first"] += bool(w["ok"] and w["attempts"] == 1)
+            a["judged"] += w["judge"] is not None
+            a["good"] += bool(w["judge"])
+            a["error"] += [w["error"]] if w["ok"] and w["error"] is not None else []
+            a["cm"] += [w["cm"]] if w["cm"] is not None else []
+    heard: dict = {}
+    for e in led.events(("exam_done",), since, until):
+        a = heard.setdefault(e["group"], {"n": 0, "first": 0, "ok": 0, "solo": 0, "speakers": set()})
+        a["n"] += 1
+        a["first"] += bool(e["first"])
+        a["ok"] += bool(e["ok"])
+        a["solo"] += bool(e["solo"])
+        a["speakers"].add(e["speaker"] or "未记名")
+    return {"points": points, "versus": versus(walks), "heard": heard}
+
+
 REMOTE_NAME = {"rc": "遥控器", "vr": "VR 遥控", "app": "手机 App", "linkswarm": "群控"}
 
 

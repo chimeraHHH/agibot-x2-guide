@@ -278,6 +278,79 @@ class Flow(unittest.TestCase):
         self.visit(w, "几点关门")
         self.assertIn("营业", "".join(w.said[-2:]))
 
+    def test_position_lost_halfway_is_found_again_and_the_trip_goes_on(self):
+        w = self.world()
+        self.lead(w)
+        w.run(6)
+        w.body.faults.lost = True
+        w.run(3)
+        self.assertEqual(w.body.speed, 0)
+        w.body.faults.lost = False
+        w.body.strict = True  # 估计位置差两米以上就找不回来，所以要按刚才的位置找，不能按接待点
+        end = self.ended(w)
+        self.assertEqual((end["outcome"], end["attempts"]), ("arrived", 1))
+        self.assertLess(w.events("relocalized")[-1]["off"], 0.3)
+        self.assertIn("确认一下位置", "".join(w.said))
+
+    def test_position_lost_halfway_and_never_found(self):
+        w = self.world()
+        self.lead(w)
+        w.run(6)
+        w.body.faults.lost = True
+        end = self.ended(w)
+        self.assertEqual((end["outcome"], end["why"]), ("failed", "定位丢失"))
+        self.assertLess(end["seconds"], 45)
+        w.hush()
+        self.assertIn("店员", "".join(w.said[-3:]))
+
+    def test_a_resume_request_lost_on_the_way_is_sent_again(self):
+        w = self.world()
+        self.lead(w)
+        w.run(4)
+        w.tell("停一下", cut=True)
+        w.run(2)
+        w.body.faults.drop_request = 1.0
+        w.tell("继续走吧")
+        w.run(1)
+        w.body.faults.drop_request = 0.0
+        self.assertEqual(self.ended(w, 60)["outcome"], "arrived")
+
+    def test_a_box_in_the_way_is_given_up_sooner_than_a_person(self):
+        waits = {}
+        for what in ("box", "person"):
+            w = self.world()
+            w.body.faults.stubborn = True
+            self.lead(w)
+            w.run(3)
+            x, y = w.front(0.9)
+            if what == "box":
+                w.body.obstacles.append((x, y, 0.3))
+            else:
+                w.body.people.append(Walker(x, y, "stand", yields=False))
+            self.assertTrue(w.run(60, until=lambda: w.events("nav_trouble")), what)
+            waits[what] = w.last("nav_trouble")["ts"] - w.last("nav_block")["ts"]
+        self.assertLess(waits["box"], 12)
+        self.assertGreater(waits["person"], 25)
+
+    def test_the_plain_walk_used_for_comparison_can_still_be_stopped(self):
+        w = self.world()
+        w.sv.mover.go("shoes", plain=True)
+        w.run(4)
+        x, y = w.front(0.8)
+        w.body.people.append(Walker(x, y, "stand", yields=False, until=w.clock() + 30))
+        w.run(20)
+        self.assertNotIn("借过", "".join(w.said))
+        w.run(25, until=lambda: w.body.speed > 0.1)
+        w.body.touched = True
+        w.run(1)
+        self.assertEqual(w.body.speed, 0)
+        w.body.touched = True
+        w.run(2)
+        self.assertGreater(w.body.speed, 0)
+        w.body.faults.estop = True
+        w.run(1)
+        self.assertFalse(w.sv.mover.active)
+
     def test_without_position_it_still_serves_and_does_not_walk(self):
         w = self.world()
         w.body.faults.lost = True

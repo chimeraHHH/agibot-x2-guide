@@ -116,6 +116,16 @@ def html(led, a, b, site, kb, title):
     block("推荐与成交", ["款号", "名称", "推荐次数", "成交件数"], [[s, names.get(s, ""), c, dict(k["sold"]).get(s, 0)] for s, c in k["recommended"]])
     block("问题受理", ["类型", "数量"], list(k["ticket_kinds"].items()))
     block("未完成、返工与人工介入", ["事件编号", "时间", "类别", "说明"], [[x["id"], clock(x["ts"], b - a > 90000), x["what"], x["note"]] for x in stats.exceptions(led, a, b, points(site))])
+    f, place = stats.field(led, a, b), points(site)
+    of = lambda x, n: f"{x}/{n}，{100 * x / n:.0f}%" if n else "没有做"
+    sec = lambda x: "" if x is None else f"{x:.0f} 秒"
+    if f["points"]:
+        block("现场试走", ["点位", "次数", "走到", "一次走到", "定位显示最大偏差", "人工验收合格", "实量最大偏差"], [[place.get(p, p), x["n"], of(x["ok"], x["n"]), of(x["first"], x["n"]), f"{max(x['error']):.2f} 米" if x["error"] else "", of(x["good"], x["judged"]), f"{max(x['cm']):.0f} 厘米" if x["cm"] else ""] for p, x in f["points"].items()])
+    if f["versus"]:
+        block("现场对照测试", ["现场布置", "基线走到", "本程序走到", "基线用时中位", "本程序用时中位"], [[c, of(x["plain"]["ok"], x["plain"]["n"]), of(x["ours"]["ok"], x["ours"]["n"]), sec(x["plain"]["s"]), sec(x["ours"]["s"])] for c, x in f["versus"].items()])
+        out.append("<p class=note>基线是照智元官方示例直接用导航接口：请求发一次，只看反馈，不请人让路、不重试、不核对位置。</p>")
+    if f["heard"]:
+        block("现场听力测试", ["说法", "几个人念", "题数", "一次听懂", "重说后听懂", "只用主识别器时一次听懂"], [[g, len(x["speakers"]), x["n"], of(x["first"], x["n"]), of(x["ok"], x["n"]), of(x["solo"], x["n"])] for g, x in f["heard"].items()])
     out.append(f"<p class=note>账本核验：{'完整' if ok else '不完整，' + e(tail)}，共 {n} 条，末条校验值 {e(tail) if ok else ''}。本报告取自事件 {k['first_event']}–{k['last_event']}。</p></html>")
     return "".join(out)
 

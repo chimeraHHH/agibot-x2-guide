@@ -218,9 +218,7 @@ class Service:
     def _beat(self, clean=False):
         s = self.robot.state
         self.beat_t = self.now()
-        pose = [round(s.pose.x, 3), round(s.pose.y, 3), round(s.pose.yaw, 4)] if s.pose and s.slam == 3 else self.last_pose
-        self.last_pose = pose
-        self.led.put("alive", {"ts": self.wall(), "mode": self.mode, "clean": clean, "pose": pose, "map": self.site.get("map", {}).get("id")})
+        self.led.put("alive", {"ts": self.wall(), "mode": self.mode, "clean": clean, "pose": self.last_pose, "map": self.site.get("map", {}).get("id")})
         self.led.event("beat", mode=self.mode, battery=s.battery, at=self.dialog.here if self.visit else self._here())
 
     # ================= 说话 =================
@@ -816,13 +814,17 @@ class Service:
                 self.clear_t = t
             elif t - self.clear_t >= c["fault_clear_s"]:
                 self._recovered("自动恢复")
-        lost = s.slam != 3 and (self.mode in ("idle", "talk") or (self.mode == "boot" and t - self.mode_t > 3))
-        if lost and not self.mover.active and self.site.get("map", {}).get("id"):
-            wait = (0, 15, 40, 90)[min(self.locate_n, 3)]
+        if s.slam == 3 and s.pose and not self.locate_n:
+            self.last_pose = [round(s.pose.x, 3), round(s.pose.y, 3), round(s.pose.yaw, 4)]
+        held = self.mover.job.hold.get("locate") if self.mover.active else None
+        walking = held is not None and t - held > 1.5  # 走到一半丢了，已经停住。人没动，就按刚才的位置找
+        lost = s.slam != 3 and (walking or self.mode in ("idle", "talk") or (self.mode == "boot" and t - self.mode_t > 3))
+        if lost and (walking or not self.mover.active) and self.site.get("map", {}).get("id"):
+            wait = (0, 8, 40, 90)[min(self.locate_n, 3)] if walking else (0, 15, 40, 90)[min(self.locate_n, 3)]
             if t - self.locate_t > wait and self.locate_n < 6:
                 self.locate_t = t
                 self.locate_n += 1
-                self._locate(self.locate_n)
+                self._locate(self.locate_n, walking)
                 if self.locate_n == 3:
                     self._ticket("设备问题", "机器人找不到自己的位置，请推回接待点并面向店外", "", True)
         elif s.slam == 3 and self.locate_n and not (s.pose and s.pose.t < self.locate_t):  # 等到新的位置再核对
@@ -835,14 +837,14 @@ class Service:
                 self._ticket("设备问题", f"机器人觉得自己在{self._name(self._here())}，和上次的位置差 {off} 米。请核对，对就点“位置正确”，不对就重新定位", self._here() or "", True)
         self._battery(s, c)
 
-    def _locate(self, n):
-        """第一次按上次关机时的位置找，不行再按接待点、建图起点找。"""
+    def _locate(self, n, walking=False):
+        """第一次按最后知道的位置找，不行再按接待点、建图起点找。走在半路上只按最后的位置找。"""
         home = self.site["points"][self.home]
         tries = [self.last_pose, [home["x"], home["y"], home.get("yaw", 0.0)] if home.get("x") is not None else None, None]
         tries = [g for i, g in enumerate(tries) if g is None or g not in tries[:i]]
         if len(tries) > 1 and tries[0] is None:
             tries = tries[1:]
-        self.guess = tries[(n - 1) % len(tries)]
+        self.guess = self.last_pose if walking and self.last_pose else tries[(n - 1) % len(tries)]
         self.led.event("relocalize", times=n, guess=self.guess)
         self.robot.relocalize(self.guess)
 

@@ -18,7 +18,9 @@ from pathlib import Path
 from ..brain.judge import check, rows
 from ..brain.pick import choose
 from ..flow.route import RouteError, Router, audit, thin
+from . import stats
 
+CASES = ("一切正常", "有人站在路上", "过道放了东西", "顾客半路停下", "目标位置有人")  # 对照测试时现场能安全布置的情况
 EXAM = Path(__file__).with_name("exam.tsv")
 KINDS = {"home": "接待点", "exit": "门口", "way": "途经点", "": "普通点位"}
 WALK = "试走"
@@ -62,6 +64,7 @@ class Setup:
         self.listen = False
         self.heard: deque = deque(maxlen=6)
         self.exam = None
+        self.case = ""
         self.acted = None
         self.probe = None  # 正在做定位自检
         self.view: dict = {}
@@ -371,12 +374,15 @@ class Setup:
         save_site(self.path, site)
 
     # ---- 试走 ----
-    def op_walk(self, point="", who=""):
+    def op_walk(self, point="", plain=False, case="", who=""):
+        """case：对照测试里现场布置的情况；plain：这一趟走基线。两者都不填就是平常的试走。"""
         why = self._busy()
         if why:
             return why
+        if (plain or case) and case not in CASES:
+            return "请先选现场布置的情况"
         self.queue = []
-        return self._walk(point)
+        return self._walk(point, bool(plain), case)
 
     def op_round(self, rounds=1, who=""):
         """依次走遍所有点位，每次都回接待点，自动记录结果。"""
@@ -406,13 +412,14 @@ class Setup:
         last["judge"], last["cm"] = bool(ok), cm
         self.sv.led.event("walk_judge", who=who, walk=last["id"], goal=last["goal"], ok=bool(ok), cm=cm, note=str(note)[:80])
 
-    def _walk(self, point):
-        job, why = self.sv.mover.go(point, purpose=WALK)
+    def _walk(self, point, plain=False, case=""):
+        self.case = case
+        job, why = self.sv.mover.go(point, purpose=WALK, plain=plain)
         if not job:
             self.queue = []
             self.note = f"没有出发：{why}"
             return why
-        self.note = f"正在走去{self.sv._name(point)}"
+        self.note = f"正在走去{self.sv._name(point)}" + ("（基线）" if plain else "")
 
     def walked(self, job):
         p = self.sv.robot.state.pose
@@ -421,6 +428,9 @@ class Setup:
         turn = round(abs(math.degrees((p.yaw - g["yaw"] + math.pi) % (2 * math.pi) - math.pi))) if p else None
         d = {"goal": job.goal, "ok": job.outcome in ("arrived", "near"), "outcome": job.outcome, "why": job.why, "seconds": round(job.ended - job.begun, 1), "meters": round(job.walked, 1),
              "error": off, "turn": turn, "attempts": job.tries + 1, "blocks": job.blocks, "map": self._map_id()}
+        if self.case:
+            d.update(case=self.case, plain=job.plain, ok=d["ok"] and off is not None and off <= self.sv.mover.cfg["near_tol"])  # 两边用同一把尺子
+            self.case = ""
         self.walks.append(self._walk_row({**d, "id": self.sv.led.event("walk_test", **d), "ts": self.sv.wall()}))
         self.next_t = self.now() + 3
         self.note = f"到了{self.sv._name(job.goal)}，用时 {d['seconds']} 秒，偏差 {off} 米" if d["ok"] else f"没走到{self.sv._name(job.goal)}：{job.why}"
@@ -429,7 +439,7 @@ class Setup:
 
     @staticmethod
     def _walk_row(e):
-        return {k: e.get(k) for k in ("id", "ts", "goal", "ok", "outcome", "why", "seconds", "meters", "error", "turn", "attempts", "blocks")}
+        return {k: e.get(k) for k in ("id", "ts", "goal", "ok", "outcome", "why", "seconds", "meters", "error", "turn", "attempts", "blocks", "case", "plain")}
 
     def _map_id(self):
         return self.sv.site.get("map", {}).get("id")
@@ -477,15 +487,21 @@ class Setup:
         q = x["items"][x["i"]]
         r, why = check(self.sv.kb, text, q["topics"], q["must"], q["never"])
         x["tries"] += 1
+        solo = not check(self.sv.kb, texts[0], q["topics"], q["must"], q["never"])[1]  # 只用主识别器会不会听懂，留作对照
+        if x["tries"] == 1:
+            x["solo"] = solo
         x["last"] = {"heard": text, "ok": not why, "topic": r.topic, "snr": ev.get("snr")}
-        self.sv.led.event("exam", n=q["n"], group=q["group"], say=q["say"], heard=text, texts=texts, ok=not why, attempt=x["tries"], topic=r.topic, snr=ev.get("snr"), ms=ev.get("ms"), speaker=x["speaker"])
+        self.sv.led.event("exam", n=q["n"], group=q["group"], say=q["say"], heard=text, texts=texts, ok=not why, solo=solo, attempt=x["tries"], topic=r.topic, snr=ev.get("snr"), ms=ev.get("ms"), speaker=x["speaker"])
         if not why:
             self._mark_exam(True)
 
     def _mark_exam(self, ok):
         x = self.exam
         if x["i"] < len(x["items"]):
-            x["done"].append({"group": x["items"][x["i"]]["group"], "ok": ok, "first": ok and x["tries"] == 1})
+            q = x["items"][x["i"]]
+            d = {"group": q["group"], "ok": ok, "first": ok and x["tries"] == 1}
+            x["done"].append(d)
+            self.sv.led.event("exam_done", n=q["n"], say=q["say"], tries=x["tries"], solo=x.pop("solo", False), speaker=x["speaker"], **d)  # 没听见的题也要有记录
             x["i"], x["tries"] = x["i"] + 1, 0
 
     def _exam_text(self):
@@ -523,6 +539,8 @@ class Setup:
         x = self.exam
         by: dict = {}
         for w in self.walks:
+            if w["case"]:
+                continue
             a = by.setdefault(w["goal"], {"n": 0, "ok": 0, "first": 0, "error": []})
             a["n"] += 1
             a["ok"] += bool(w["ok"])
@@ -540,6 +558,7 @@ class Setup:
             "points": sv.site["points"], "paths": sv.site["paths"], "audit": audit(sv.site["points"], sv.site["paths"]),
             "trail": {"from": self.trail["from"], "line": [[round(a, 2), round(b, 2)] for a, b in thin(self.trail["line"], 0.05)]} if self.trail else None,
             "walking": sv.mover.job.goal if sv.mover.active else "", "queue": len(self.queue), "walks": self.walks[-12:], "sum": by,
+            "cases": CASES, "versus": stats.versus(self.walks),
             "listen": self.listen, "heard": list(self.heard), "near_snr": sv.site.get("speech", {}).get("near_snr", 9.0), "acted": self.acted,
             "exam": {"i": x["i"], "n": len(x["items"]), "say": x["items"][x["i"]]["say"] if x["i"] < len(x["items"]) else "", "group": x["items"][x["i"]]["group"] if x["i"] < len(x["items"]) else "",
                      "tries": x["tries"], "last": x["last"], "text": self._exam_text()} if x else None,

@@ -579,6 +579,41 @@ class Flow(unittest.TestCase):
         w.sv.handle({"type": "mic", "ok": False})
         self.assertTrue(any("麦克风" in t["detail"] for t in w.led.tickets()))
 
+    def test_device_ticket_closes_itself_once_fixed(self):
+        """机器人自己好了，就不用再喊店员，也不算店员接单。"""
+        w = self.world()
+        w.sv.handle({"type": "mic", "ok": False})
+        w.run(5)
+        w.sv.handle({"type": "mic", "ok": True})
+        w.run(2)
+        t = w.led.tickets(("open", "taken", "done"))[0]
+        self.assertEqual((t["state"], t["taken"]), ("done", None))
+        self.assertIn("又收到声音", t["result"])
+        w.run(60)
+        self.assertFalse(w.events("ticket_call"))
+
+    def test_fault_ticket_closes_after_recovery_and_reopens_next_time(self):
+        w = self.world()
+        for n in (1, 2):
+            w.body.faults.estop = True
+            w.run(3)
+            self.assertEqual((w.sv.mode, len(w.led.tickets())), ("fault", 1))
+            w.body.faults.estop = False
+            w.run(15)
+            self.assertEqual((w.sv.mode, w.led.tickets()), ("idle", []))
+            self.assertEqual(len(w.led.tickets(("done",))), n)
+
+    def test_open_device_tickets_survive_a_restart(self):
+        """程序重启后，上次没办结的故障工单照样能自己办结。"""
+        w = self.world()
+        w.sv.handle({"type": "mic", "ok": False})
+        self.assertEqual(w.led.get("troubles"), {"mic": 1})
+        again = World(seed=3)
+        again.led.put("troubles", w.led.get("troubles"))
+        tid = again.led.open_ticket("设备问题", "收不到麦克风声音", "", True)
+        sv = type(again.sv)(again.sv.site, again.kb, again.led, again.robot, again.voice, again.clock)
+        self.assertEqual(sv.troubles, {"mic": tid})
+
     def test_urgent_ticket_is_called_again_until_taken(self):
         w = self.world()
         self.visit(w, "我要投诉", "店员态度很差")

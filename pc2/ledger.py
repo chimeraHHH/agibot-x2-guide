@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 CN = timezone(timedelta(hours=8))
 OPEN = ("confirmed", "paid")
+ROBOT = "机器人"  # 工单由它自己办结时的经手人
 STATE_NAME = {"confirmed": "待付款", "paid": "待交付", "delivered": "已交付", "cancelled": "已取消", "expired": "超时释放"}
 _SCHEMA = """
 create table if not exists meta(key text primary key, value text);
@@ -251,7 +252,8 @@ class Ledger:
         if state == "taken":
             self.db.execute("update ticket set state='taken',taken=? where id=?", (now, tid))
         else:
-            self.db.execute("update ticket set state='done',closed=?,taken=coalesce(taken,?),result=? where id=?", (now, now, result, tid))
+            took = r["taken"] or (None if who == ROBOT else now)  # 自己恢复的不算店员接单
+            self.db.execute("update ticket set state='done',closed=?,taken=?,result=? where id=?", (now, took, result, tid))
         self.event("ticket_" + state, r["session"], ticket=tid, category=r["kind"], who=who, result=result, waited=round(now - r["created"], 1))
         return True
 

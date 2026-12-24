@@ -178,7 +178,7 @@ def main(argv=None):
             heard = wait(9, lambda: fresh(mark, "heard"))
             if not heard:
                 out["没听见"][text] = out["没听见"].get(text, 0) + 1
-                fine = fine and LINES[text] is None
+                fine = fine and text == "谢谢你，再见"
                 continue
             out["听见"] += 1
             answer = wait(4, lambda: fresh(mark, "answer"))

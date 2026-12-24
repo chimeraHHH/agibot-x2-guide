@@ -18,7 +18,7 @@ from ..brain.dialog import Dialog, Reply
 from ..brain.fuzzy import syllables
 from ..brain.pick import choose
 from ..brain.text import clean, spoken, yuan
-from ..ledger import CN, STATE_NAME
+from ..ledger import CN, ROBOT, STATE_NAME
 from ..robot.base import OWN, WALKABLE
 from .mover import Mover
 from .route import Router
@@ -94,6 +94,9 @@ class Service:
         self.doubt = ""  # 定位结果和估计差得远，等店员核对
         self.mover.bars = self._bars([])
         self.called: dict = {}
+        self.troubles: dict = dict(ledger.get("troubles") or {})  # 机器人自己的毛病 → 工单号
+        self.deaf = None
+        self.fine_t = None
         self.battery_told = 0
         self.beat_t = -1e9
         self.volume = site.get("voice", {}).get("volume", 70)
@@ -183,8 +186,9 @@ class Service:
                 self.visit.active = self.now()  # 顾客正在说话，别抢话
         elif kind == "mic":
             self.led.event("mic", ok=ev["ok"])
-            if not ev["ok"]:
-                self._ticket("设备问题", "收不到麦克风声音，机器人暂时听不见，请用手机台或重启交互程序", self._here() or "", True)
+            self.deaf = not ev["ok"]
+            if self.deaf:
+                self._trouble("mic", "收不到麦克风声音，机器人暂时听不见，请用手机台或重启交互程序", self._here() or "", True)
         elif kind == "touch":
             self._touched()
         elif kind == "log":
@@ -432,6 +436,36 @@ class Service:
         self.called.setdefault(tid, 0)
         return tid
 
+    def _trouble(self, key, detail, place="", urgent=False):
+        """机器人自己的毛病：开工单。好了由 _mended 自己办结，免得还在喊店员。"""
+        old = self.troubles.get(key)
+        if old and any(t["id"] == old and t["detail"] == detail for t in self.led.tickets()):
+            return
+        self._solved(key, "情况有变，另开了工单")
+        self.troubles[key] = self._ticket("设备问题", detail, place, urgent)
+        self.led.put("troubles", self.troubles)
+
+    def _solved(self, key, how):
+        tid = self.troubles.pop(key, None)
+        if tid:
+            self.led.move_ticket(tid, "done", ROBOT, how)
+            self.led.put("troubles", self.troubles)
+
+    def _mended(self):
+        s, t = self.robot.state, self.now()
+        self.fine_t = (self.fine_t or t) if s.health.level == "ok" else None
+        good = {
+            "mic": (self.deaf is False, "又收到声音了"),
+            "fault": (self.mode not in ("fault", "boot"), "已恢复运行"),
+            "locate": (s.slam == 3 and s.pose is not None and not self.locate_n, "已找回位置"),
+            "doubt": (not self.doubt, "店员核对过位置"),
+            "back": (self._here() == self.home, "已回到接待点"),
+            "battery": (s.battery is not None and (s.charging or s.battery > self.cfg["battery_warn"] + 5), "电量已恢复"),
+            "health": (self.fine_t is not None and t - self.fine_t > 30, "告警消失"),  # 告警会时有时无，稳住半分钟才算
+        }
+        for key in [k for k in self.troubles if good.get(k, (True, ""))[0]]:
+            self._solved(key, good.get(key, (True, "已恢复"))[1])
+
     def _coupon(self, promo):
         p = self.kb.promos.get(promo)
         return self.led.issue_coupon(promo, self._sid, p.quota if p else 0)
@@ -641,7 +675,7 @@ class Service:
         self.back_t = self.now() + 15 * self.back_fail
         self.led.event("back_failed", why=why, times=self.back_fail)
         if self.back_fail >= self.cfg["back_retry"]:
-            self._ticket("设备问题", f"机器人停在{self._name(self._here())}，回不了接待点：{why}。请清开通道或推回接待点", self._here() or "", True)
+            self._trouble("back", f"机器人停在{self._name(self._here())}，回不了接待点：{why}。请清开通道或推回接待点", self._here() or "", True)
             self.back_fail = 0
             self.back_t = self.now() + 120
             self._set("idle", "原地服务，等待协助")
@@ -817,7 +851,7 @@ class Service:
         elif s.health.level in ("warn", "hot", "nowalk") and t - self.noticed.get(s.health.text, -1e9) > 1800:
             self.noticed[s.health.text] = t
             self.led.event("health", level=s.health.level, text=s.health.text, codes=list(s.health.codes))
-            self._ticket("设备问题", f"机器人提醒：{s.health.text}" + ("，暂时只做原地服务" if s.health.level != "warn" else ""), self._here() or "", s.health.level == "nowalk")
+            self._trouble("health", f"机器人提醒：{s.health.text}" + ("，暂时只做原地服务" if s.health.level != "warn" else ""), self._here() or "", s.health.level == "nowalk")
         elif self.mode == "fault":
             if bad or self.need_ok:
                 self.clear_t = None
@@ -837,7 +871,7 @@ class Service:
                 self.locate_n += 1
                 self._locate(self.locate_n, walking)
                 if self.locate_n == 3:
-                    self._ticket("设备问题", "机器人找不到自己的位置，请推回接待点并面向店外", "", True)
+                    self._trouble("locate", "机器人找不到自己的位置，请推回接待点并面向店外", "", True)
         elif s.slam == 3 and self.locate_n and not (s.pose and s.pose.t < self.locate_t):  # 等到新的位置再核对
             p, g = s.pose, self.guess
             off = round(p.to(g[0], g[1]), 2) if p and g else None
@@ -845,7 +879,7 @@ class Service:
             self.locate_n, self.locate_t = 0, -1e9
             if off is not None and off > self.cfg["locate_doubt"]:
                 self.doubt = "定位结果和预想差得较远，请店员在手机上核对"
-                self._ticket("设备问题", f"机器人觉得自己在{self._name(self._here())}，和上次的位置差 {off} 米。请核对，对就点“位置正确”，不对就重新定位", self._here() or "", True)
+                self._trouble("doubt", f"机器人觉得自己在{self._name(self._here())}，和上次的位置差 {off} 米。请核对，对就点“位置正确”，不对就重新定位", self._here() or "", True)
         self._battery(s, c)
 
     def _locate(self, n, walking=False):
@@ -867,10 +901,10 @@ class Service:
             self.battery_told = 0
         elif b <= c["battery_rest"] and self.battery_told < 2:
             self.battery_told = 2
-            self._ticket("设备问题", f"电量 {b}%，请马上更换电池", self._here() or "", True)
+            self._trouble("battery", f"电量 {b}%，请马上更换电池", self._here() or "", True)
         elif b <= c["battery_warn"] and self.battery_told < 1:
             self.battery_told = 1
-            self._ticket("设备问题", f"电量 {b}%，请准备更换电池", self._here() or "", False)
+            self._trouble("battery", f"电量 {b}%，请准备更换电池", self._here() or "", False)
         if b <= c["battery_rest"] and self.mode == "idle" and not self.visit:
             self._set("back" if "charge" in self.site["points"] and self._here() != "charge" else "rest", "低电量")
             self.back_t = self.now()
@@ -880,7 +914,7 @@ class Service:
         self.gate = None
         self.mover.cancel(text, "interrupted")
         self.led.event("fault_on", self._sid, text=text, codes=list(codes), was=self.mode)
-        self._ticket("设备问题", f"机器人停机：{text}", self._here() or "", True)
+        self._trouble("fault", f"机器人停机：{text}", self._here() or "", True)
         self._set("fault", text)
         self.say("请大家先不要靠近我，店员马上来处理。" if need_ok else "我需要检查一下，请稍等，店员马上过来。", cut=True, kind="故障")
 
@@ -903,6 +937,7 @@ class Service:
             return
         self._desk_t = int(t * 2)
         self._hazards()
+        self._mended()
         for x in self.led.tickets(("open",)):
             n = self.called.get(x["id"], 0)
             steps = self.cfg["ticket_call"]

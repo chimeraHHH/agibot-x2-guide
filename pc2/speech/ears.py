@@ -253,7 +253,7 @@ class RosIn:
         rclpy.init(args=[])
         self.feed, self.send = feed, send
         self.q: queue.Queue = queue.Queue(maxsize=200)
-        self.last = 0.0
+        self.last = time.monotonic() + 9  # 刚启动时发现话题要几秒，先不报没有声音
         self.shape = None
         node = rclpy.create_node("x2shop_ears")
         node.create_subscription(AudioCapture, "/aima/hal/audio/capture", self._raw, QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.VOLATILE))

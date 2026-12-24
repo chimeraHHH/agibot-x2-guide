@@ -566,11 +566,44 @@ class Odd(unittest.TestCase):
         self.assertTrue(r.text.startswith("镜子的位置"), r.text)
 
 
+class PlainSite(unittest.TestCase):
+    """现场建点只填了名字、没填别的叫法时，顾客换个说法也找得到。"""
+
+    def test_common_names_are_built_in(self):
+        site = json.loads(json.dumps(SITE))
+        for p in site["points"].values():
+            p["aliases"] = []
+        d = Dialog(kbmod.load(ROOT / "pc2/demo/store", site))
+        for text, name in (("付款的地方在哪", "收银台"), ("更衣室怎么走", "试衣间"), ("沙发在哪", "休息区"), ("鞋柜在哪里", "鞋区"), ("你们收钱的地方在哪", "收银台")):
+            d.reset()
+            self.assertIn(name, d.hear(text).text, text)
+
+    def test_what_the_store_wrote_wins(self):
+        site = json.loads(json.dumps(SITE))
+        site["points"]["rest"]["aliases"] = ["前台"]
+        kb = kbmod.load(ROOT / "pc2/demo/store", site)
+        site["points"]["cashier"]["aliases"] = []
+        self.assertNotIn("前台", kb.called["cashier"][:1])
+        self.assertEqual(kbmod.load(ROOT / "pc2/demo/store", site)._pid("前台"), "rest")
+
+
+class TryOn(unittest.TestCase):
+    def test_try_a_kind_then_pick_one(self):
+        """“拿件M码的大衣试试”：先说符合的，顾客说第几款，再请店员送到试衣间。"""
+        d = Dialog(kbmod.load(ROOT / "pc2/demo/store", SITE), rng=random.Random(3))
+        r = d.hear("帮我拿件M码的大衣试试")
+        self.assertEqual((r.topic, len(r.skus)), ("试衣", 2))
+        self.assertIn("试哪一款", r.text)
+        r = d.hear("第一款")
+        self.assertEqual([a.get("kind") for a in r.do], ["试衣取货"])
+        self.assertIn("M码", r.text)
+
+
 class Heard(sense.Bank):
     """替身：语义模型对一句话的判断由测试指定。"""
 
-    def __init__(self, *hit):
-        self.hit = sense.Hit(*hit, "")
+    def __init__(self, nlu, *hit):
+        self.nlu, self.hit = nlu, sense.Hit(*hit, "")
 
     def match(self, text):
         return self.hit
@@ -607,7 +640,7 @@ class Sense(unittest.TestCase):
         self.d = Dialog(self.kb, rng=random.Random(3))
 
     def hear(self, text, label, score=0.8, margin=0.1):
-        self.kb.sense = Heard(label, score, margin)
+        self.kb.sense = Heard(self.kb.nlu, label, score, margin)
         return self.d.hear(text)
 
     def test_unheard_of_wording(self):

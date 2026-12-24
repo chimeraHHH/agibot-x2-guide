@@ -263,6 +263,7 @@ class KB:
         self.source, self.demo, self.raw = source, demo, tables_
         self.loaded = datetime.now().isoformat(timespec="seconds")
         self.points = (site or {}).get("points", {})
+        self.called = self._called()
         digest = hashlib.sha256(repr(sorted((k, [sorted(r.items()) for r in v]) for k, v in tables_.items())).encode())
         self.version = digest.hexdigest()[:10]
         gaps: dict[tuple, list] = {}
@@ -381,7 +382,21 @@ class KB:
         if not text or text in self.points:
             return text
         want = clean(text)
-        return next((k for k, p in self.points.items() if want in (clean(p["name"]), *map(clean, p.get("aliases", [])))), text)
+        return next((k for k, names in self.called.items() if want in map(clean, names)), text)
+
+    def _called(self) -> dict[str, list[str]]:
+        """每个点位的全部叫法：名字、店方填的叫法，再配上常见的叫法。店方填过的归店方那个点。"""
+        out = {k: [p["name"], *p.get("aliases", [])] for k, p in self.points.items()}
+        taken = {n for names in out.values() for n in names}
+        for k, p in self.points.items():
+            if p.get("kind") in ("way", "hidden"):
+                continue
+            for like, words in L.POINT_ALSO.items():
+                if re.search(like, p["name"]):
+                    more = [w for w in words.split() if w not in taken]
+                    out[k] += more
+                    taken.update(more)
+        return out
 
     def _link(self):
         said: dict[str, list] = {}  # 同一类问题并成一句，几百款时也看得完
@@ -416,7 +431,7 @@ class KB:
     def _area(self, i) -> str:
         """没填货位时，看有没有唯一一个以这个品类命名的区。"""
         for word in dict.fromkeys((i.category, i.group)):
-            hit = [k for k, p in self.points.items() if p.get("kind") not in ("way", "hidden") and any(word in n for n in (p["name"], *p.get("aliases", [])))]
+            hit = [k for k, p in self.points.items() if p.get("kind") not in ("way", "hidden") and any(word in n for n in self.called[k])]
             if len(hit) == 1:
                 return hit[0]
         return ""
@@ -437,7 +452,7 @@ class KB:
         out = []
         for pid, p in self.points.items():
             if p.get("kind") not in ("way", "hidden"):
-                out.append((pid, [p["name"], *p.get("aliases", [])]))
+                out.append((pid, self.called[pid]))
         out += [(f"设施:{f.key}", f.names) for f in self.facilities.values()]
         out += [(f"商户:{f.key}", f.names) for f in self.merchants.values()]
         named = {n for _, names in out for n in names}

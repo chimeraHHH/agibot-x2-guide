@@ -72,9 +72,9 @@ def give(sv, promo):
 def point_of(sv, word) -> str:
     pts = sv.site["points"]
     word = str(word).strip()
-    for k, p in pts.items():
-        if word in (k, p["name"], *p.get("aliases", [])):
-            return k
+    hit = next((k for k, p in pts.items() if word in (k, p["name"], *sv.kb.called.get(k, ()))), None)
+    if hit:
+        return hit
     raise Refuse(f"没有“{word}”这个点位。可选：{'、'.join(p['name'] for p in pts.values() if p.get('kind') != 'way')}")
 
 

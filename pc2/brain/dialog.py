@@ -97,7 +97,7 @@ class Dialog:
         self._by_traits(m)
         e = None if fresh else self.expect
         if self.kb.sense and not (e and answer.read(e["kind"], m)):
-            self.kb.sense.settle(m, bool(e), not fresh and bool(self.offers or self.cart or self.want))
+            self.kb.sense.settle(m, bool(e), not fresh and bool(self.offers or self.cart or self.want), fresh)
         return m
 
     def hear(self, raw: str) -> Reply:
@@ -383,7 +383,7 @@ class Dialog:
             return None
         asked = Meaning(m.raw, m.text, intents=[x for x in e["ask"] if x not in m.intents] + m.intents, slots={k: v for k, v in {**e["slots"], **m.slots}.items() if k in ("size", "sizes", "material", "body")}, skus=[left[0].sku])
         self.offers, self.focus = [i.sku for i in left], left[0].sku
-        return self._order(asked) if asked.has("order") else self._about(asked, left[0])
+        return self._order(asked) if asked.has("order") else self._fitting(asked) if asked.has("fitting") else self._about(asked, left[0])
 
     def _on_style(self, m, e, said):
         return self._style_step(m, e, said)
@@ -852,7 +852,8 @@ class Dialog:
                 if not w.get(k):
                     w.pop(k, None)
 
-    def _recommend(self, m, asked=False) -> Reply:
+    def _recommend(self, m, asked=False, then="") -> Reply:
+        """then：给完推荐接着问什么，不填就自己挑一个最有用的问题。"""
         if m.has("cheaper") and not m.slots.get("budget") and (self.focus or self.offers):
             return self._cheaper(m)
         if m.has("pricier") and self.offers:
@@ -885,9 +886,9 @@ class Dialog:
         if not r.picks:
             self.expect = {"kind": "staff", "why": f"找款：{m.raw}"}
             return Reply("店里资料中没有找到合适的款。要我请店员帮您找找吗？", "none", "商品推荐")
-        return self._offer(r, w, m, lead)
+        return self._offer(r, w, m, lead, then)
 
-    def _offer(self, r, w, m, lead="") -> Reply:
+    def _offer(self, r, w, m, lead="", then="") -> Reply:
         old, self.offers = self.offers, [p.item.sku for p in r.picks]
         self.focus = self.offers[0] if len(self.offers) == 1 else None
         self.seen += [s for s in self.offers if s not in self.seen]
@@ -900,7 +901,7 @@ class Dialog:
             text = f"{both}{'，'.join(bits) or '最符合您说的'}。"
         else:
             text = lead + self._pitch(r, w, bool(lead))
-        return Reply(text + self._follow(r, w), "offer", "缺货替代" if r.relaxed else "商品推荐", list(self.offers), gesture="show")
+        return Reply(text + (then or self._follow(r, w)), "offer", "缺货替代" if r.relaxed else "商品推荐", list(self.offers), gesture="show")
 
     def _cheaper(self, m) -> Reply:
         """嫌贵：在同类里找更便宜的；没有就直说已经是最低，再给别的品类。"""
@@ -1670,6 +1671,14 @@ class Dialog:
     # ================= 试衣 =================
     def _fitting(self, m) -> Reply:
         i = self._pick(m)
+        if not i and m.slots.get("category"):  # “拿件M码的大衣试试”：先把符合的说出来，再问试哪一款
+            r = self._recommend(m, asked=True, then="想试哪一款？说第几款就行，我请店员拿过来。")
+            if len(self.offers) != 1 or r.kind != "offer":
+                if r.kind == "offer":
+                    self.expect = {"kind": "which", "skus": list(self.offers), "ask": ["fitting"], "slots": {k: m.slots[k] for k in ("size", "sizes") if k in m.slots}}
+                    r.topic = "试衣"
+                return r
+            i = self.kb.items[self.offers[0]]
         pid = next((k for k, p in self.kb.points.items() if p.get("private")), None)
         if i and i.group in (SHOE, *ONE):
             size = m.slots.get("size") or self.want.get("size")
@@ -1703,7 +1712,7 @@ class Dialog:
         return Reply("好的，我已经通知店员，请在这里稍等一下。", "ticket", "转人工").act("ticket", kind="转人工", detail=why or m.raw, place=self.here)
 
     def _issue(self, m, kind, word) -> Reply | None:
-        if re.search(r"(?:能|可以|怎么|多久|几天|支持|包)(?:不能|不可以)?(?:退|换|拿回)|退换(?:货)?(?:政策|规则|吗|期)|怎么办|手续|流程|凭证|要带|运费|到账|^退?换?货$", m.text) and m.topics:
+        if re.search(r"(?:能|可以|怎么|多久|几天|支持|包)(?:不能|不可以)?.{0,2}(?:退|换|拿回)|退换(?:货)?(?:政策|规则|吗|期)|怎么办|手续|流程|凭证|要带|运费|到账|^退?换?货$", m.text) and m.topics:
             return self._faq(m)
         if kind == "服务" and re.search(r"不一样|不对|不符|对不上|不一致|有出入", word):
             r = self._ticket(kind, m.raw)

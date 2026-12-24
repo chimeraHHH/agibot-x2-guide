@@ -79,13 +79,15 @@ class Model:
 # 规则只凭一个词猜出来的意图，以及只算“偏好”的条件；语义说得更明白时让位
 _LOOSE = {"recommend", "intro", "more", "where", "cheaper", "praise", "ack", "sing", "dance"}
 _SOFT = {"said", "sizes", "occasion", "style", "effect", "warm", "season", "fit", "feature", "material", "whom", "color", "narrow", "no_color", "no_style", "no_material", "no_fit"}
-_GOODS = {"lost", "material", "care", "size", "compare", "match", "tour", "issue", "问答", "coupon"}  # 话里提到品类时，只有这些意思能改判
 _SHOP = {"recommend", "match", "size", "material", "fitting", "tour", "coupon", "price", "compare", "care"}
+_TASTE = {"material", "color", "occasion", "style", "effect", "warm", "whom"}
 _ALOUD = {"旁人", "闲聊", "outside"}
-_COSTLY = {"emergency", "hazard", "staff", "issue", "lost"}  # 会惊动店员，要更有把握
+_TALK = _ALOUD | {"repeat", "thanks", "bye", "who", "help", "weather", "time", "joke", "photo", "wait"}
+_COSTLY = {"staff", "issue", "lost", "bye"}  # 会惊动店员或结束接待，要更有把握
 _WEAR = re.compile(r"买|衣|穿|款|码|颜色|色|搭|试|鞋|包|裙|裤|送|礼|推荐")
-# 明说了要看、要买，又说了是什么：这是最普通的购物话，语义不许插手（实测它会把“推荐两双鞋”当成投诉）
-_SEEK = re.compile(r"[搞整弄]一?[件条双个套]|推荐|(?:想|要|打算|准备|考虑)(?:要|买|看|找|挑|选|入)|需要|帮我(?:挑|选|找|拿|看)|给我(?:挑|选|找|拿|看)|^(?:来|找|挑|选|看)|看看|看一下|有没有|有什么|有哪些|的(?:都)?有(?:没有|吗|几款)")
+_WANT = re.compile(r"[搞整弄来找]一?[件条双个套]|推荐|(?:想|要|打算|准备|考虑)(?:要|买|看|找|挑|选|入)|帮我(?:挑|选|找|拿)|给我(?:挑|选|找|拿)|^(?:来|找|挑|选|看)|拿个?主意")
+_SEEK = re.compile(r"需要|看看|看一下|有没有|有什么|有哪些|有冇得")
+_ANY = re.compile(r"的(?:都|还)?有(?:没有|吗|么|冇|几款|哪些)$")
 _ASKS = re.compile(r"(?:这层|楼上|楼下|商场|附近|旁边|周围).{0,3}有|在哪|哪里有|哪有|怎么走|往哪|去哪|几楼")
 # 说法接近、处理起来也一样的意思算一家，比“领先多少”时不和自家人比
 _KIN = {"问答:付款": "pay", "issue:服务": "staff", "hazard": "emergency", "help": "who", "地点:设施:餐饮": "merchant", "地点:设施:饮品": "merchant", "weather": "闲聊", "joke": "闲聊", "photo": "闲聊", "who": "闲聊"}
@@ -100,7 +102,7 @@ class Bank:
     """一份店方资料对应的全部例句。"""
 
     def __init__(self, model, kb):
-        self.model, np = model, model.np
+        self.model, self.nlu, np = model, kb.nlu, model.np
         pairs = examples(kb)
         self.say = [t for _, t in pairs]
         self.vec = model.remember(self.say)
@@ -130,62 +132,105 @@ class Bank:
         at = self.where[self.labels.index(label)]
         return Hit(label, round(best, 3), round(best - second, 3), self.say[int(at[sim[at].argmax()])])
 
-    def settle(self, m, asked=False, busy=False):
-        """规则和语义一起定夺，直接改 m。asked：机器人刚问了问题；busy：已经在聊具体的款。
+    def settle(self, m, asked=False, busy=False, fresh=False):
+        """规则和语义一起定夺，直接改 m。
 
-        规则有把握（说到了款、地点、尺码、金额，或明确的意图）时不动。
-        规则没听懂：语义够像就采用。规则只凭一个词猜：语义更像别的事就改判，整句话和买东西无关就不当真。
+        asked：机器人刚问了问题；busy：已经在聊具体的款；fresh：还没开始接待，听到的可能是路人在说话，从严。
+        规则没听懂：语义够像就采用。规则只凭一两个词猜，或者整句话只解释了一小半：语义说的是另一回事、
+        把握又够，就听语义的；整句话和买东西无关就不当真。规则手里有硬证据时不动，见 _outranked。
         """
+        text = m.text
+        if len(text) < 3 or m.english or m.yes or m.no or m.dontcare or m.soft or m.ordinal or m.has("praise") and text.startswith("你"):
+            return
         goods = "category" in m.slots
         loose = _LOOSE | (set() if goods or m.skus or m.ref or busy else {"price", "stock"})  # 没说是什么东西，光有“多少钱”不算数
-        firm = m.skus or m.ordinal or m.ref or m.places or m.topics or m.yes or m.no or m.dontcare or m.soft or m.english or set(m.intents) - loose or set(m.slots) - _SOFT - {"category"}
-        if firm or len(m.text) < 3 or m.has("praise") and m.text.startswith("你"):
-            return
-        h = m.hit = self.match(m.text)
+        firm = m.skus or m.ref or m.places or m.topics or set(m.intents) - loose or set(m.slots) - _SOFT - {"category"}
+        h = m.hit = self.match(text)
         if not h:
             return
-        kind, weak = h.label.split(":")[0], not m.empty
-        if kind in m.intents or kind == "price" and m.has("cheaper"):
-            return  # 两边说的是一回事
-        told = m.has("recommend") and set(m.slots) & {"material", "color", "occasion", "style", "effect", "warm", "whom"}
-        clear = goods or told
-        if clear and _SEEK.search(m.text) or m.has("recommend") and re.search(r"推荐|怎么穿|穿什么|拿个?主意", m.text):
-            return
-        if clear and kind not in _GOODS:
-            return
-        sure = h.score + h.margin
-        need = BARS["short" if asked and len(m.text) <= 6 else "goods" if clear else "costly" if kind in _COSTLY else "weak" if weak else "none"]
-        if sure >= need and h.score >= 0.5:
+        kind, sure = h.label.split(":")[0], h.score + h.margin
+        if kind in m.intents or kind == "size" and set(m.slots) & {"waist", "foot", "body"} or _outranked(m, kind, sure):
+            return  # 两边说的是一回事，或者规则的证据更硬
+        weak, clear = not m.empty, goods or m.has("recommend") and set(m.slots) & _TASTE
+        if firm:
+            known = len(self.nlu.explained(text)) / len(text)
+            need = BARS["part"] if known < 0.3 else BARS["half"] if known < 0.7 else BARS["most"]
+            need += 0.06 * (asked or busy)
+        elif asked and len(text) <= 6:
+            need = BARS["short"]
+        else:
+            need = BARS["goods" if clear else "weak" if weak else "none"]
+        need = max(need, BARS["alarm"] if kind in ("emergency", "hazard") else BARS["costly"] if kind in _COSTLY else 0)
+        if sure >= need + 0.04 * fresh and h.score >= 0.5:
             _become(m, h.label)
             if kind in ("emergency", "hazard") and sure < 0.76:
                 m.intents = ["worry"]  # 像是出事了但没把握：先请店员留意，再问一句
-        elif weak and not clear and not asked:
-            if busy or _ASKS.search(m.text):
+        elif weak and not (firm or clear or asked or m.has("praise") and len(self.nlu.explained(text)) >= 0.7 * len(text)):
+            if busy or _ASKS.search(text):
                 idle = kind in _ALOUD and sure >= 0.58
             else:
-                idle = not _WEAR.search(m.text) and not (kind in _SHOP and sure >= 0.55)
+                idle = not _WEAR.search(text) and not (kind in _SHOP and sure >= 0.55)
             if idle:  # 只是碰巧带了一个词，整句话和买东西无关
                 m.intents, m.slots = [], {}
 
 
-# 把握 = 像的程度 + 比第二种意思领先多少，够线才采用。用三批开发语料和公开闲谈语料调的，见《自测与压测报告》
+# 把握 = 像的程度 + 比第二种意思领先多少，够线才采用；还没开始接待时再高 0.04。
+# 分数线用开发语料和公开闲谈语料调的，见《自测与压测报告》
 BARS = {
-    "none": 0.62,  # 规则什么也没听出来
-    "weak": 0.64,  # 规则凭一个词猜
-    "goods": 0.66,  # 话里有品类
-    "costly": 0.66,  # 会惊动店员
+    "none": 0.58,  # 规则什么也没听出来
+    "weak": 0.60,  # 规则凭一个词猜
+    "goods": 0.62,  # 话里有品类
+    "costly": 0.64,  # 会惊动店员或结束接待
+    "alarm": 0.60,  # 像是出事了：低于 0.76 时只问一句、请店员留意，不直接喊人
     "short": 0.85,  # 刚问了问题，回答又很短
+    "part": 0.58,  # 规则有结论，但只解释了不到三成的字
+    "half": 0.62,  # 解释了三成到七成
+    "most": 0.88,  # 解释了七成以上
 }
+
+
+def _outranked(m, kind, sure) -> bool:
+    """规则手里的证据比语义硬，语义说成 kind 时不算数。都是拿语料对照出来的真实误判。"""
+    goods = bool(m.slots.get("category") or m.skus)
+    if m.has("emergency", "hazard", "bump", "stop", "louder", "quieter") or m.has("lost") and kind != "issue":
+        return True
+    if kind == "order":
+        return sure < 0.85  # 下单宁可再问一句
+    if kind in _SHOP and (m.topics or "issue" in m.slots):
+        return sure < 0.75  # 说的是退换、投诉这类事，不是在挑衣服
+    if kind in _TALK:  # 聊天的意思压不过明确的意图
+        return bool(set(m.intents) - _LOOSE or m.places or m.skus or goods)
+    if (goods or m.places) and kind in ("not_ours", "merchant", "other_store", "地点") or kind == "size" and "fit" in m.slots or kind == "material" and "feature" in m.slots:
+        return True
+    if m.has("guide", "where") and (goods or m.places):
+        return kind in ("tour", "merchant", "price") or kind == "lost" and sure < 0.75
+    if goods and m.has("order", "stock", "size_range", "match", "compare"):
+        return kind in ("size", "price", "tour", "recommend", "material")
+    if kind == "price" and (m.has("cheaper", "coupon", "pricier") or "budget" in m.slots or "预算" in m.text):
+        return True
+    if kind == "size" and m.has("match", "compare", "recommend", "fitting"):
+        return True
+    return (goods or m.has("recommend")) and _seeking(m)
+
+
+def _seeking(m) -> bool:
+    """明说了要买、要看什么样的：这是最普通的购物话，语义不许插手（实测它会把“推荐两双鞋”当成投诉）。"""
+    if _WANT.search(m.text) or _ANY.search(m.text) or m.has("recommend") and re.search(r"怎么穿|穿什么", m.text):
+        return True
+    x = _SEEK.search(m.text)  # “有没有好看的包”算，“西装里面有没有内衬”不算
+    return bool(x and (set(m.slots) & (_TASTE | {"budget", "size", "feature"}) or any(w in m.text[x.end() :] for w in m.slots.get("said", ()))))
 
 
 def _become(m, label):
     """把语义给出的意思写回去，后面的流程不用区分是规则还是语义听懂的。"""
     kind, _, rest = label.partition(":")
+    m.topics, m.places = [], []
+    m.slots.pop("issue", None)
     if kind == "recommend":
         m.intents = [*m.intents, "recommend"] if "recommend" not in m.intents else m.intents
         return
     m.intents = []
-    if kind not in _SHOP and kind not in _GOODS:
+    if kind not in _SHOP and kind not in ("lost", "issue", "问答", "stock", "order"):
         m.slots = {}
     if kind == "issue":
         m.slots["issue"] = (rest, "")

@@ -387,7 +387,7 @@ class NLU:
             it.append("where")
         if m.has("emergency") and re.search(r"肚子|胃", text) and re.search(r"厕所|洗手间|卫生间", text):
             drop("emergency")
-        if m.has("lost") and (m.places and re.search(r"在哪|怎么走|哪里|几楼", text) and "失物" in text or issue[0] == "商品" and re.search(r"扣子|鞋跟|[珠钻漆色]", text)):
+        if m.has("lost") and (m.places and re.search(r"在哪|怎么走|哪里|几楼", text) and "失物" in text or issue[0] == "商品" and re.search(r"扣子|鞋跟|[珠钻漆色毛绒皮线]", text)):
             drop("lost")  # “失物招领在哪”是问路，“扣子掉了一颗”是商品问题
         if m.has("lost"):
             drop("where", "recommend", "order", "intro", "more", "fitting")
@@ -405,6 +405,8 @@ class NLU:
             drop("not_ours")  # 是去的场合，不是给对方买
         if m.has("not_ours") and m.has("merchant") or m.has("merchant") and re.search(r"的店", text):
             drop("not_ours", "where", "recommend", "stock")  # “哪里有卖童装的”是问别家
+        if m.has("merchant") and s.get("category") and re.search(r"(?:哪边|哪块|哪个区|哪里|哪儿|哪).{0,2}(?:是|有)?(?:卖|放|摆|挂).{1,6}的?$", text):
+            drop("merchant")  # “哪边是卖裤子的”问的是本店
         if m.has("merchant") and re.search(r"对面|隔壁|旁边|附近|楼上|楼下", text):
             m.topics = []
             drop("intro")
@@ -433,6 +435,19 @@ class NLU:
             drop("coupon")
         if m.has("fitting") and m.has("size") or m.has("fitting") and re.search(r"试过", text):
             drop("stock")
+        if m.has("order") and not (s.get("category") or m.skus or m.ref or m.ordinal) and re.search(r"[要来拿买]一?(?:件|条|双|个|套).{2,}(?:的|点)", text):
+            drop("order")
+            it.append("recommend")  # “要一件拍全家福穿的，喜庆一点”
+        if re.search(r"一(?:件|条)就(?:搞定|够|行|好)|不用(?:配来配去|搭来搭去|费心搭)", text) and not (s.get("category") or m.skus):
+            drop("match", "order")
+            s["category"], s["said"] = ["连衣裙"], ["一"]
+            it.append("recommend")
+        if s.get("material") and re.search(r"(?:是|用|含).{0,6}(?:不|吗|么|吧|嘛)$", text) and not m.has("recommend", "material", "care"):
+            it.append("material")  # “那双短靴是牛皮的不”
+        if m.places and re.search(r"(?:去|上)(?:一?趟|个|下)?(?:厕所|洗手间|卫生间)", text) and not m.has("where", "guide"):
+            it.append("where")
+        if m.has("style_test") and m.has("fitting"):
+            drop("fitting")
         if m.has("wait") and m.places and m.has("where", "guide"):
             drop("wait")  # “沙发在哪，我歇会儿”
         if any("隐私" in t for t in m.topics):

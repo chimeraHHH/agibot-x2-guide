@@ -192,31 +192,41 @@ class Locate(Base):
         w.body.strict = True
         return w
 
-    def test_restart_uses_last_pose(self):
-        """在店里别处断电重启，先按断电前的位置找自己，不用推回门口。"""
-        w = self.demo()
-        g = w.sv.site["points"]["shoes"]
+    def off_at(self, w, point, whole=True):
+        """在某个点位没了电（whole=False 只是程序重启），定位也没了。"""
+        g = w.sv.site["points"][point]
         w.body.x, w.body.y, w.body.yaw = g["x"], g["y"], g["yaw"]
         w.run(40)  # 位置每 30 秒存一次
-        w.power_cut(60)
+        w.power_cut(60, whole)
         w.body.slam = 0
+
+    def test_restart_uses_last_pose(self):
+        """在店里别处只是程序重启，直接按原来的位置找自己。"""
+        w = self.demo()
+        self.off_at(w, "shoes", whole=False)
         w.run(15)
-        self.assertEqual(w.robot.state.slam, 3)
+        self.assertEqual((w.robot.state.slam, len(w.events("relocalize"))), (3, 1))
         self.assertLess(w.last("relocalized")["off"], 0.5)
         self.assertEqual(w.sv.doubt, "")
 
-    def test_moved_while_off_tries_home(self):
-        """断电后被推回门口：按旧位置找不到，自动改按接待点找。"""
+    def test_power_cycle_tries_home_first(self):
+        """换电池要断电，人把它推回了接待点：先按接待点找，一次就找到。"""
         w = self.demo()
-        g = w.sv.site["points"]["fitting"]
-        w.body.x, w.body.y = g["x"], g["y"]
-        w.run(40)
-        w.power_cut(60)
-        w.body.x = w.body.y = w.body.yaw = 0.0
-        w.body.slam = 0
+        self.off_at(w, "fitting")
+        h = w.sv.site["points"]["home"]
+        w.body.x, w.body.y, w.body.yaw = h["x"], h["y"], h["yaw"]
+        w.run(15)
+        self.assertEqual((w.robot.state.slam, len(w.events("relocalize"))), (3, 1))
+        self.assertLess(w.last("relocalized")["off"], 0.5)
+
+    def test_power_cycle_without_being_moved(self):
+        """断电后没人推它：按接待点找不到，自动改按断电前的位置找。"""
+        w = self.demo()
+        self.off_at(w, "shoes")
         w.run(40)
         self.assertEqual(w.robot.state.slam, 3)
-        self.assertGreaterEqual(len(w.events("relocalize")), 2)
+        self.assertEqual(len(w.events("relocalize")), 2)
+        self.assertEqual(w.sv.doubt, "")
 
     def test_wrong_place_blocks_walking(self):
         """定位结果和估计差得远：不敢自己走，等店员核对。"""

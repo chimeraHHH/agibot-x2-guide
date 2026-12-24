@@ -30,12 +30,12 @@ class World:
         home = next(p for p in self.site["points"].values() if p.get("kind") == "home")
         self.body = Body(self.clock, home.get("x", 0.0), home.get("y", 0.0), home.get("yaw", 0.0), rng=random.Random(seed + 1))
         self.robot, self.voice = SimRobot(self.body, self.site), SimVoice(self.body)
-        self.path, self.show = path, show
+        self.path, self.show, self.powered = path, show, 1
         self.led = Ledger(path, wall=self.clock.wall, rng=random.Random(seed + 2))
         self.sv = self._service()
 
     def _service(self):
-        return Service(self.site, self.kb, self.led, self.robot, self.voice, self.clock, rng=random.Random(self.rng.random()), version="sim")
+        return Service(self.site, self.kb, self.led, self.robot, self.voice, self.clock, rng=random.Random(self.rng.random()), version="sim", power=str(self.powered))
 
     # ---- 推进 ----
     def run(self, seconds, until=None):
@@ -93,6 +93,7 @@ class World:
         b = self.body
         if whole:
             self.clock.advance(seconds)
+            self.powered += 1
             b.task, b.status, b.speed = None, 0, 0.0
         else:
             for _ in range(round(seconds / STEP)):

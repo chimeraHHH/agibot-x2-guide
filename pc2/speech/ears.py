@@ -93,6 +93,7 @@ class Ears:
     PROOF = 0.15  # 至少这么久的声音不能用回声解释，才认定是真人
     FADE = 5.0  # 回声估计每帧最多回落几分贝，容纳混响尾巴
     SURE_GAP = -4.0  # 剩余声音比回声估计高出多少分贝才算证据
+    LEARN = 12.0  # 开机后先听自己说够这么久，回声消除学好了才允许插话
 
     def __init__(self, asr, vad, send, end_s=0.6, peek_s=0.24, near_snr=9.0, longest=14.0, clock=time.monotonic, sync=False):
         self.asr, self.vad, self.send, self.clock = asr, vad, send, clock
@@ -138,8 +139,7 @@ class Ears:
         if playing:
             # 消完回声还剩这么响，而估计出的回声没这么响：只能是有人在说话
             gap = db - self.echo_db
-            taught = self.aec.trained > 200 and self.aec.erle > 5
-            sure = voiced and taught and gap > self.SURE_GAP and above > 10
+            sure = voiced and self._person(gap) and above > 10
             voiced = voiced and gap > -18
         self.hot.append(voiced)
         self.proof.append(sure)
@@ -163,6 +163,11 @@ class Ears:
             self._put((self.version, self._audio()))
         if self.still >= self.end_s or len(self.seg) * HOP > self.longest or (self.still >= self.peek_s and self._urgent()):
             self._finish()
+
+    def _person(self, gap):
+        """自己正在说话时，剩余声音比回声估计高出 gap 分贝，能不能断定是别人在说话。"""
+        good = self.aec.erle  # 回声消得越差，剩下的越可能是自己的声音，要求就越高
+        return self.aec.trained * HOP > self.LEARN and good > 5 and gap > max(self.SURE_GAP, 13 - good)
 
     def _begin(self, playing):
         self.on, self.talk, self.still, self.peeked = True, 0.12, 0.0, False

@@ -134,6 +134,36 @@ class Sound(unittest.TestCase):
         self.assertTrue(heard[0]["near"])
         self.assertAlmostEqual(heard[0]["dur"], 1.5 + 0.36 + 0.6, delta=0.3)
 
+    def test_its_own_voice_is_not_a_customer_even_when_the_volume_jumps(self):
+        """店员把音量调大，回声一下子消不干净：不能当成有人插话；真有人大声插话要听得出。"""
+        from pc2.speech.ears import Ears
+        from pc2.speech.front import BLOCK
+
+        class Voiced:
+            def __call__(self, x):
+                return float(np.sqrt(np.mean(x * x))) > 0.004
+
+        def begins(person):
+            rng = np.random.default_rng(3)
+            say = np.concatenate([np.concatenate([self.speech(5.0) * 0.5, np.zeros(16000, np.float32)]) for _ in range(6)])
+            say = say[: len(say) // BLOCK * BLOCK]
+            loud = np.tanh(say * 2) / 2 * np.where(np.arange(len(say)) > 20 * 16000, 2.0, 1.0)
+            tail = rng.standard_normal(1600) * np.exp(-np.arange(1600) / 400) * 0.05
+            tail[20] = 0.4
+            mic = np.stack([np.convolve(loud, np.roll(tail, 3 * c))[: len(say)] for c in range(4)]) + rng.standard_normal((4, len(say))) * 0.002
+            at = 31 * 16000
+            if person:
+                mic[:, at : at + 24000] += self.speech(1.5) * 1.2
+            got = []
+            ears = Ears(type("NoAsr", (), {"texts": lambda *_: ["停一下"]})(), Voiced(), lambda k, **d: got.append((k, d, i / 16000)), sync=True)
+            for i in range(0, len(say), BLOCK):
+                ears.feed(mic[:, i : i + BLOCK].astype(np.float32), (say[i : i + BLOCK] * 0.6).astype(np.float32))
+            return [t for k, d, t in got if k == "vad" and d.get("on") and d.get("play")]
+
+        self.assertEqual(begins(False), [])
+        heard = begins(True)
+        self.assertTrue(any(31 <= t <= 32.7 for t in heard), heard)
+
     def test_pack_recordings_and_synthesis_share_one_loudness(self):
         from pc2.speech.synth import level
 

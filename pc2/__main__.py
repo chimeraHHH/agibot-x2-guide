@@ -203,6 +203,14 @@ def only_one(name="x2shop", wait=12.0):
             time.sleep(0.2)  # 上一个可能正在收尾
 
 
+def _power() -> str:
+    """这次开机的编号，整机重启才会变。只重启程序不变。"""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
 def learn(home):
     """载入语义匹配模型。没有它也能营业，只是没见过的说法更容易听不懂。"""
     why = sense.open(Path(home) / "models/sense")
@@ -248,7 +256,7 @@ def cmd_run(a, home):
         led.tap = show
         robot = RosRobot(site)
         voice = Speech(home, site, robot, ears=not a.deaf)
-        sv = Service(site, kb, led, robot, voice, time.monotonic, rng=random.Random(), version=VERSION)
+        sv = Service(site, kb, led, robot, voice, time.monotonic, rng=random.Random(), version=VERSION, power=_power())
     if healed:
         led.event("site_fallback", why=healed)
         sv._ticket("设备问题", healed, "", True)

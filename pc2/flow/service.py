@@ -60,7 +60,7 @@ class Visit:
 
 
 class Service:
-    def __init__(self, site, kb, ledger, robot, voice, clock, *, rng=None, wall=None, version=""):
+    def __init__(self, site, kb, ledger, robot, voice, clock, *, rng=None, wall=None, version="", power=""):
         self.site, self.kb, self.led, self.robot, self.voice = site, kb, ledger, robot, voice
         self.now, self.rng, self.version = clock, rng or random.Random(), version
         self.wall = wall or getattr(clock, "wall", ledger.wall)
@@ -91,6 +91,7 @@ class Service:
         self.locate_t, self.locate_n = -1e9, 0
         self.guess: tuple | None = None  # 重定位时用的估计位置
         self.last_pose = None  # 上次运行时最后知道的位置
+        self.power, self.cold = power, False  # 本次开机的编号；cold：整机断过电，人多半已把它推回接待点
         self.doubt = ""  # 定位结果和估计差得远，等店员核对
         self.mover.bars = self._bars([])
         self.called: dict = {}
@@ -114,6 +115,7 @@ class Service:
         last = self.led.get("alive")
         if last and last.get("map") == self.site.get("map", {}).get("id"):
             self.last_pose = last.get("pose")  # 换过地图的话，旧坐标没有意义
+            self.cold = last.get("power", self.power) != self.power
         if last and not last.get("clean"):
             gap = round(self.wall() - last["ts"], 1)
             open_ = self.led.db.execute("select id from session where ended is null").fetchall()
@@ -223,7 +225,7 @@ class Service:
     def _beat(self, clean=False):
         s = self.robot.state
         self.beat_t = self.now()
-        self.led.put("alive", {"ts": self.wall(), "mode": self.mode, "clean": clean, "pose": self.last_pose, "map": self.site.get("map", {}).get("id")})
+        self.led.put("alive", {"ts": self.wall(), "mode": self.mode, "clean": clean, "pose": self.last_pose, "map": self.site.get("map", {}).get("id"), "power": self.power})
         self.led.event("beat", mode=self.mode, battery=s.battery, at=self.dialog.here if self.visit else self._here())
 
     # ================= 说话 =================
@@ -882,16 +884,18 @@ class Service:
             p, g = s.pose, self.guess
             off = round(p.to(g[0], g[1]), 2) if p and g else None
             self.led.event("relocalized", times=self.locate_n, seconds=round(t - self.locate_t, 1), off=off)
-            self.locate_n, self.locate_t = 0, -1e9
+            self.locate_n, self.locate_t, self.cold = 0, -1e9, False
             if off is not None and off > self.cfg["locate_doubt"]:
                 self.doubt = "定位结果和预想差得较远，请店员在手机上核对"
                 self._trouble("doubt", f"机器人觉得自己在{self._name(self._here())}，和上次的位置差 {off} 米。请核对，对就点“位置正确”，不对就重新定位", self._here() or "", True)
         self._battery(s, c)
 
     def _locate(self, n, walking=False):
-        """第一次按最后知道的位置找，不行再按接待点、建图起点找。走在半路上只按最后的位置找。"""
+        """第一次按最后知道的位置找，不行再按接待点、建图起点找；整机断过电就先按接待点找。走在半路上只按最后的位置找。"""
         home = self.site["points"][self.home]
         tries = [self.last_pose, [home["x"], home["y"], home.get("yaw", 0.0)] if home.get("x") is not None else None, None]
+        if self.cold:
+            tries[0], tries[1] = tries[1], tries[0]
         tries = [g for i, g in enumerate(tries) if g is None or g not in tries[:i]]
         if len(tries) > 1 and tries[0] is None:
             tries = tries[1:]

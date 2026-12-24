@@ -618,8 +618,16 @@ class Sense(unittest.TestCase):
         self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "recommend", 0.55, 0.01).kind, "unknown")
 
     def test_calling_the_staff_needs_more_certainty(self):
-        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "issue:服务", 0.66, 0.06).kind, "unknown")
-        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "issue:服务", 0.78, 0.08).kind, "ticket")
+        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "issue:服务", 0.57, 0.06).kind, "unknown")
+        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "issue:服务", 0.62, 0.08).kind, "ticket")
+
+    def test_a_possible_emergency_is_checked_before_shouting(self):
+        """只有语义觉得像出事、把握又不大时，先请店员留意并问一句；顾客说要，再按紧急处理。"""
+        r = self.hear("咕噜咕噜呱啦呱啦", "emergency", 0.6, 0.08)
+        self.assertEqual((r.kind, [a.get("urgent") for a in r.do]), ("ask_help", [None]))
+        r = self.hear("要", "旁人", 0.3, 0.0)
+        self.assertEqual((r.kind, [a.get("urgent") for a in r.do]), ("emergency", [True]))
+        self.assertEqual(self.hear("咕噜咕噜呱啦呱啦", "emergency", 0.8, 0.2).kind, "emergency")
 
     def test_one_stray_word_is_not_a_request(self):
         """“天天上班累死了”碰巧带场合，语义又觉得和买东西无关，就不推荐衣服。"""

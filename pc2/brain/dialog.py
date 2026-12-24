@@ -148,6 +148,9 @@ class Dialog:
         if m.has("hazard"):
             self.expect = None
             return Reply("谢谢您提醒！请先绕开那里，小心脚下。我马上叫店员来处理，处理好之前我就停在这里不走动。", "hazard", "安全隐患", mood="serious").act("halt", why="现场有安全隐患").act("ticket", kind="安全隐患", detail=m.raw, place=self.here, urgent=True)
+        if m.has("worry"):
+            self.expect = {"kind": "staff", "why": f"可能有紧急情况：{m.raw}", "urgent": True}
+            return Reply("您是不是需要帮忙？我已经请店员留意这边了。要是着急就说救命，我马上叫人过来。", "ask_help", "紧急求助", mood="serious").act("ticket", kind="转人工", detail=f"可能需要帮忙，请留意：{m.raw}", place=self.here)
         if m.english and not m.yes and not m.no and not m.has("greet", "thanks", "bye"):
             return Reply("Sorry, I only speak Chinese. A staff member is coming to help you.", "ticket", "转人工").act("ticket", kind="转人工", detail=f"外语顾客：{m.raw}", place=self.here)
         if m.has("lost"):
@@ -385,6 +388,8 @@ class Dialog:
         return self._style_step(m, e, said)
 
     def _on_staff(self, m, e, said):
+        if said == "yes" and e.get("urgent"):
+            return Reply("好的，我马上叫工作人员过来！请您先待在安全的地方，不要着急。", "emergency", "紧急求助", mood="serious").act("ticket", kind="紧急", detail=e["why"], urgent=True)
         if said == "yes":
             return self._staff(m, e.get("why", "顾客需要人工"))
         if said == "no":
@@ -998,7 +1003,14 @@ class Dialog:
             if size and (L.group_of(w["category"][0]) == SHOE) == size[:2].isdigit():
                 w["size"] = size
             wants.append(w)
-        name = join(c for w in wants for c in w["category"][:1])
+        name, swap = join(dict.fromkeys(c for w in wants for c in w["category"][:1])), []
+        for w in wants:  # 店里没有的品类，用用途最接近的顶上，并说清楚
+            if not w["skus"] and not any(self.shop._category(i, w) for i in self.kb.on_sale()):
+                near = [n for c in w["category"] for n in L.NEAR_CATEGORY.get(c, ())]
+                near = [n for n in near if any(self.shop._category(i, {"category": [n]}) for i in self.kb.on_sale())]
+                if near:
+                    swap += [x for x in w.get("said", w["category"]) if x not in swap]
+                    w.update(category=near, narrow=[], said=[])
         items = self.shop.bundle(wants, budget)
         if not items:
             loose = self.shop.bundle(wants, None)
@@ -1007,7 +1019,7 @@ class Dialog:
             cost = lambda got: sum(i.now * w["qty"] for i, w in zip(got, wants))
             low = min((cost(got) for t in range((budget or 0) + 100, 12000, 200) if (got := self.shop.bundle(wants, t))), default=cost(loose))
             return Reply(f"{budget}元内配不齐{name}，最低要{yuan(low)}。要不要放宽预算，或者先选一件？", "none", "组合购买")
-        lack = [n for i, w in zip(items, wants) for n in w.get("narrow", ()) if n not in i.name + "".join(i.alias) + i.pitch]
+        lack = swap + [n for i, w in zip(items, wants) for n in w.get("narrow", ()) if n not in i.name + "".join(i.alias) + i.pitch]
         note = f"没有单独的{join(lack)}，用相近的代替。" if lack else ""
         return self._show_set(items, budget, "组合购买", f"{note}{name}一起，", {i.sku: (w.get("size"), w["qty"]) for i, w in zip(items, wants)})
 
@@ -1243,7 +1255,7 @@ class Dialog:
         if self.offers:
             return self._need_item(m)
         name = re.sub(r"(?<=[^问要想有去是].)(?:在?哪[里儿边]?|怎么走|怎么去|往哪|在什么地方).*$|(?<=^[^请你我想要].)(?:在?哪[里儿边]?|怎么走|怎么去).*$", "", m.text)  # “镜子在哪里我想照一下”只取“镜子”
-        name = re.sub(r"请问|可以|能不能|能|你们|这里|这边|商场|里面|附近|有没有|有|在|是|哪里|哪儿|哪边|哪个|哪|[几二三四五六七八九]楼|什么地方|怎么走|怎么去|位置|的|吗|啊|呢|一下|我想|我要|想去|要去|去|找|到|往|走|多远", "", name)
+        name = re.sub(r"请问|可以|能不能|能|你们|这里|这边|这层楼?|这栋楼?|楼上|楼下|万象城|商场|里面|附近|旁边|周围|有没有|有|在|是|哪里|哪儿|哪边|哪个|哪|[几二三四五六七八九]楼|什么地方|怎么走|怎么去|位置|的|吗|啊|呢|一下|我想|我要|想去|要去|去|找|到|往|走|多远", "", name)
         if 2 <= len(name) <= 6 and not re.search(r"[|a-z\d]", name):
             self.expect = {"kind": "staff", "why": f"询问{name}"}
             return Reply(f"{name}的位置我手上没有确认过的资料，不想给您指错路。要我请店员来告诉您吗？", "no_data", "设施位置")

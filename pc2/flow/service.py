@@ -283,7 +283,7 @@ class Service:
             front = near and any(p.distance < 2.2 for p in self._people())
             about = bool(m.places or m.skus or m.slots.get("category"))
             asks = m.has("where", "guide", "price", "fitting", "recommend", "pay", "order", "stock") and about
-            asks = asks or m.has("staff", "style_test", "help", "greet", "hours", "coupon", "tour", "lost") or (about and len(m.text) <= 6)
+            asks = asks or m.has("staff", "style_test", "help", "greet", "hours", "coupon", "tour", "lost", "worry") or (about and len(m.text) <= 6)
             if not (named or m.has("emergency") or (near and asks) or (front and useful)):
                 self.led.event("ignored", text=text, why="没有对机器人说")
                 return

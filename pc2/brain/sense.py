@@ -83,10 +83,10 @@ _GOODS = {"lost", "material", "care", "size", "compare", "match", "tour", "issue
 _SHOP = {"recommend", "match", "size", "material", "fitting", "tour", "coupon", "price", "compare", "care"}
 _ALOUD = {"旁人", "闲聊", "outside"}
 _COSTLY = {"emergency", "hazard", "staff", "issue", "lost"}  # 会惊动店员，要更有把握
-_WEAR = re.compile(r"衣|穿|款|码|颜色|色|搭|试|鞋|包|裙|裤|送|礼|推荐")
+_WEAR = re.compile(r"买|衣|穿|款|码|颜色|色|搭|试|鞋|包|裙|裤|送|礼|推荐")
 # 明说了要看、要买，又说了是什么：这是最普通的购物话，语义不许插手（实测它会把“推荐两双鞋”当成投诉）
 _SEEK = re.compile(r"推荐|(?:想|要|打算|准备|考虑)(?:要|买|看|找|挑|选|入)|需要|帮我(?:挑|选|找|拿|看)|给我(?:挑|选|找|拿|看)|^(?:来|找|挑|选|看)|看看|看一下|有没有|有什么|有哪些|的(?:都)?有(?:没有|吗|几款)")
-_ASKS = re.compile(r"在哪|哪里有|哪有|怎么走|往哪|去哪|几楼")
+_ASKS = re.compile(r"(?:这层|楼上|楼下|商场|附近|旁边|周围).{0,3}有|在哪|哪里有|哪有|怎么走|往哪|去哪|几楼")
 # 说法接近、处理起来也一样的意思算一家，比“领先多少”时不和自家人比
 _KIN = {"问答:付款": "pay", "issue:服务": "staff", "hazard": "emergency", "help": "who", "地点:设施:餐饮": "merchant", "地点:设施:饮品": "merchant", "weather": "闲聊", "joke": "闲聊", "photo": "闲聊", "who": "闲聊"}
 
@@ -106,17 +106,24 @@ class Bank:
         self.vec = model.remember(self.say)
         self.labels = list(dict.fromkeys(k for k, _ in pairs))
         self.where = [np.array([i for i, (k, _) in enumerate(pairs) if k == name]) for name in self.labels]
+        # 例句上再解一个线性打分头（岭回归闭式解，几十毫秒）：最近的例句看“像哪一句”，它看“像哪一类”
+        kind = np.zeros((len(pairs), len(self.labels)))
+        for j, at in enumerate(self.where):
+            kind[at, j] = 1.0
+        w = 1 / np.sqrt(kind.sum(0)[kind.argmax(1)] + 5)[:, None]
+        a = self.vec * w
+        self.head = np.linalg.solve(a.T @ a + 0.01 * np.eye(a.shape[1]), a.T @ (kind * w))
 
     def match(self, text) -> Hit | None:
         text = clean(text)
         if len(text) < 2:
             return None
-        sim = self.vec @ self.model.encode([text])[0]
-        scored = []
-        for name, at in zip(self.labels, self.where):
+        v = self.model.encode([text])[0]
+        sim, whole, scored = self.vec @ v, v @ self.head, []
+        for name, at, g in zip(self.labels, self.where, whole.tolist()):
             top = sorted(sim[at].tolist(), reverse=True)[:3]
             rest = top[1:] or [top[0] - 0.06]
-            scored.append((0.7 * top[0] + 0.3 * sum(rest) / len(rest), name))
+            scored.append((0.7 * (0.7 * top[0] + 0.3 * sum(rest) / len(rest)) + 0.3 * g, name))
         scored.sort(reverse=True)
         best, label = scored[0]
         second = next((v for v, name in scored if kin(name) != kin(label)), 0.0)
@@ -142,29 +149,32 @@ class Bank:
             return  # 两边说的是一回事
         told = m.has("recommend") and set(m.slots) & {"material", "color", "occasion", "style", "effect", "warm", "whom"}
         clear = goods or told
-        if clear and m.has("recommend") and _SEEK.search(m.text):
+        if m.has("recommend") and (clear and _SEEK.search(m.text) or re.search(r"推荐|怎么穿|穿什么|拿个?主意", m.text)):
             return
         if clear and kind not in _GOODS:
             return
-        bars = BARS["short" if asked and len(m.text) <= 6 else "goods" if clear else "costly" if kind in _COSTLY else "weak" if weak else "none"]
-        if any(h.score >= a and h.margin >= b for a, b in bars):
+        sure = h.score + h.margin
+        need = BARS["short" if asked and len(m.text) <= 6 else "goods" if clear else "costly" if kind in _COSTLY else "weak" if weak else "none"]
+        if sure >= need and h.score >= 0.5:
             _become(m, h.label)
+            if kind in ("emergency", "hazard") and sure < 0.76:
+                m.intents = ["worry"]  # 像是出事了但没把握：先请店员留意，再问一句
         elif weak and not clear and not asked:
             if busy or _ASKS.search(m.text):
-                idle = kind in _ALOUD and h.score >= 0.62
+                idle = kind in _ALOUD and sure >= 0.58
             else:
-                idle = not _WEAR.search(m.text) and not (kind in _SHOP and h.score >= 0.57)
+                idle = not _WEAR.search(m.text) and not (kind in _SHOP and sure >= 0.55)
             if idle:  # 只是碰巧带了一个词，整句话和买东西无关
                 m.intents, m.slots = [], {}
 
 
-# 多像、比第二名领先多少才采用。用三批语料和两份公开闲谈语料调的，见《自测与压测报告》
+# 把握 = 像的程度 + 比第二种意思领先多少，够线才采用。用三批开发语料和公开闲谈语料调的，见《自测与压测报告》
 BARS = {
-    "none": ((0.64, 0.05), (0.70, 0.02)),  # 规则什么也没听出来
-    "weak": ((0.70, 0.05), (0.66, 0.09)),  # 规则凭一个词猜
-    "goods": ((0.70, 0.05), (0.66, 0.09)),  # 话里有品类
-    "costly": ((0.70, 0.05), (0.66, 0.09)),  # 会惊动店员
-    "short": ((0.74, 0.10),),  # 刚问了问题，回答又很短
+    "none": 0.62,  # 规则什么也没听出来
+    "weak": 0.64,  # 规则凭一个词猜
+    "goods": 0.66,  # 话里有品类
+    "costly": 0.66,  # 会惊动店员
+    "short": 0.85,  # 刚问了问题，回答又很短
 }
 
 

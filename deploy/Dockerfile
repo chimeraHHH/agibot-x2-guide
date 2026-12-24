@@ -6,13 +6,14 @@ ARG MIRROR=http://mirrors.aliyun.com
 
 ENV DEBIAN_FRONTEND=noninteractive TZ=Asia/Shanghai LANG=C.UTF-8
 
+# 英伟达的软件源用不到，国内连得慢，先注释掉
 RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
       [ -f "$f" ] || continue; \
       sed -i -E \
+        -e "s@^[[:space:]]*deb.*repo\.download\.nvidia\.com@# &@" \
         -e "s@https?://ports\.ubuntu\.com/ubuntu-ports@$MIRROR/ubuntu-ports@g" \
         -e "s@https?://(archive|security)\.ubuntu\.com/ubuntu@$MIRROR/ubuntu@g" "$f"; \
     done; \
-    f=/etc/apt/sources.list.d/nvidia-l4t-apt-source.list; [ ! -f "$f" ] || sed -i -E 's@^[[:space:]]*deb@# deb@' "$f"; \
     apt-get update && apt-get install -y --no-install-recommends \
       tini tzdata ca-certificates \
       python3 python3-numpy python3-yaml python3-lark python3-packaging python3-setuptools python3-empy python3-catkin-pkg python3-netifaces \

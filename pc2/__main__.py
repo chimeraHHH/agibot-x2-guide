@@ -77,8 +77,9 @@ class Heart:
 class Loop:
     """固定节拍地推进编排层。偶发异常记下来继续；一分钟内三次就退出，由看护进程重新拉起。"""
 
-    def __init__(self, sv, home, heart=None, tick=TICK, most=3):
+    def __init__(self, sv, home, heart=None, tick=TICK, most=3, step=None):
         self.sv, self.home, self.heart, self.tick, self.most = sv, Path(home), heart or Heart(), tick, most
+        self.step = step or (lambda: sv.step())
         self.stop = False
         self.errors: deque = deque(maxlen=most)
         self.slow_t = -1e9
@@ -91,7 +92,7 @@ class Loop:
     def once(self):
         t = time.monotonic()
         try:
-            self.sv.step()
+            self.step()
         except Exception as e:
             self.errors.append(t)
             self.sv.led.event("crash", self.sv._sid, why=f"{type(e).__name__}: {e}"[:200], where=traceback.format_exc()[-1500:], times=len(self.errors))
@@ -219,17 +220,26 @@ def cmd_run(a, home):
         raise SystemExit(4)
     boss = os.getppid() if os.environ.get("X2_WATCH_FD") else os.getpid()  # 要停就找看护进程，由它转告
     (home / "logs/pid").write_text(str(boss), encoding="utf8")
-    import rclpy
-    from rclpy.signals import SignalHandlerOptions
+    step, tick = None, TICK
+    if a.sim:
+        from .ops.world import World
+        from .robot.sim import SimClock
 
-    rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)  # 收到退出信号后还要靠它停车
-    from .robot.ros import RosRobot
+        w = World(seed=random.randrange(1 << 30), path=str(home / "shop.sqlite"), site=site, store=home / "store", clock=SimClock(wall=time.time()))
+        led, robot, voice, sv, step, tick = w.led, w.robot, w.voice, w.sv, lambda: w.run(0.1), 0.1
+        led.tap = show
+    else:
+        import rclpy
+        from rclpy.signals import SignalHandlerOptions
 
-    led = Ledger(home / "shop.sqlite")
-    led.tap = show
-    robot = RosRobot(site)
-    voice = Speech(home, site, robot, ears=not a.deaf)
-    sv = Service(site, kb, led, robot, voice, time.monotonic, rng=random.Random(), version=VERSION)
+        rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)  # 收到退出信号后还要靠它停车
+        from .robot.ros import RosRobot
+
+        led = Ledger(home / "shop.sqlite")
+        led.tap = show
+        robot = RosRobot(site)
+        voice = Speech(home, site, robot, ears=not a.deaf)
+        sv = Service(site, kb, led, robot, voice, time.monotonic, rng=random.Random(), version=VERSION)
     if healed:
         led.event("site_fallback", why=healed)
         sv._ticket("设备问题", healed, "", True)
@@ -237,8 +247,8 @@ def cmd_run(a, home):
         led.event("store_fallback", why=note)
         sv._ticket("设备问题", f"店方资料有问题：{note}", "", True)
     web = start(home, sv, site.get("web", {}).get("port", 8080))
-    print(now_text(), f"导购机器人 {VERSION} 已启动，网页端口 {web.port}，本机地址 {'、'.join(addresses()) or '只有机器人内部网'}", flush=True)
-    loop = Loop(sv, home)
+    print(now_text(), f"导购机器人 {VERSION}{'（仿真）' if a.sim else ''} 已启动，网页端口 {web.port}，本机地址 {'、'.join(addresses()) or '只有机器人内部网'}", flush=True)
+    loop = Loop(sv, home, tick=tick, step=step)
     try:
         loop.run()
     finally:
@@ -484,7 +494,9 @@ def main(argv=None):
         p.set_defaults(fn=fn)
         return p
 
-    add("run", cmd_run, "在机器人上运行").add_argument("--deaf", action="store_true", help="不开麦克风")
+    p = add("run", cmd_run, "在机器人上运行")
+    p.add_argument("--deaf", action="store_true", help="不开麦克风")
+    p.add_argument("--sim", action="store_true", help="没有机器人时用仿真机体，演练安装和自启")
     p = add("sim", cmd_sim, "电脑上练习：仿真机器人、真实的对话和网页")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--host", default="127.0.0.1")

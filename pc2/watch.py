@@ -30,8 +30,10 @@ def say(text):
 class Brake:
     """只会发停止请求。没有 ROS 的电脑上什么也不做。"""
 
-    def __init__(self):
+    def __init__(self, on=True):
         self.pub = None
+        if not on:
+            return
         try:
             import rclpy
             from aimdk_msgs.msg import PncTaskRequest
@@ -130,7 +132,8 @@ class Watch:
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    w = Watch([sys.executable, "-m", "pc2", "run", *(argv[1:] if argv[:1] == ["--"] else argv)])
+    argv = argv[1:] if argv[:1] == ["--"] else argv
+    w = Watch([sys.executable, "-m", "pc2", "run", *argv], Brake("--sim" not in argv))
     signal.signal(signal.SIGTERM, w.end)
     signal.signal(signal.SIGINT, w.end)
     if Path("/run/.containerenv").exists():

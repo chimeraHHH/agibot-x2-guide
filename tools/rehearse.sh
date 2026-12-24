@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 装机演练：在一台普通 Ubuntu 上按真机步骤完整装一遍，接上模拟机器人跑一遍。CI 在 ARM64 上运行它。
-# 需要：podman、/opt/ros/humble、~/aimdk（官方 SDK）。会改动 ~/x2shop，不要在机器人上运行。
+# 需要：podman、/opt/ros/humble。有 ~/aimdk（官方 SDK）时接模拟机器人联测；没有时用仿真机体，其余步骤一样。
+# 会改动 ~/x2shop，不要在机器人上运行。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 home="${X2_HOME:-$HOME/x2shop}"
@@ -11,13 +12,21 @@ ok(){ if "${@:2}"; then echo "通过  $1"; else echo "失败  $1"; bad=1; fi; }
 part(){ printf '\n######## %s\n' "$1"; }
 has(){ grep -q "$1" <<<"$2"; }
 
+sdk=1; [ -d "${X2_SDK:-$HOME/aimdk}" ] || { sdk=0; set -- --sim "$@"; }
+
 part "安装"
 ./x2 install --no-start "$@"
 part "语音自检"
 ok "合成再识别，两个识别器都正常" ./x2 voice
-part "机器人接口联测：真实 SDK 消息，对接同名话题和服务的模拟机器人"
-ok "适配层与编排层" ./x2 shell python3 -m pc2_tests.ros_contract
-ok "整机：行走途中强杀、卡死主程序" ./x2 shell python3 -m pc2_tests.ros_service
+part "自动化测试（安装好的运行环境里）"
+ok "全部单元测试" ./x2 shell python3 -W ignore -m unittest discover -s pc2_tests -t .
+if [ $sdk = 1 ]; then
+  part "机器人接口联测：真实 SDK 消息，对接同名话题和服务的模拟机器人"
+  ok "适配层与编排层" ./x2 shell python3 -m pc2_tests.ros_contract
+  ok "整机：行走途中强杀、卡死主程序" ./x2 shell python3 -m pc2_tests.ros_service
+else
+  echo "没有 SDK，跳过机器人接口联测"
+fi
 
 part "用安装好的程序营业"
 python3 - "$home" <<'P'
@@ -27,9 +36,12 @@ a, d = json.load(open(p, encoding="utf8")), json.load(open("pc2/demo/site.json",
 a.update({k: d[k] for k in ("points", "paths", "map")})
 json.dump(a, open(p, "w", encoding="utf8"), ensure_ascii=False)
 P
-./x2 shell python3 -m pc2.robot.mock >"$home/logs/mock.log" 2>&1 &
-mock=$!
-trap 'kill $mock 2>/dev/null || true; ./x2 stop >/dev/null 2>&1 || true' EXIT
+mock=""
+if [ $sdk = 1 ]; then
+  ./x2 shell python3 -m pc2.robot.mock >"$home/logs/mock.log" 2>&1 &
+  mock=$!
+fi
+trap 'pkill -P "${mock:-0}" -f pc2.robot.mock 2>/dev/null || true; kill $mock 2>/dev/null || true; ./x2 stop >/dev/null 2>&1 || true' EXIT
 ok "启动" ./x2 start
 sleep 25
 s="$(./x2 status)"; echo "$s"

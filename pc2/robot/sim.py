@@ -401,6 +401,8 @@ class SimVoice:
             self.hush()
         self.queue.append((text, token))
 
+    def close(self): ...
+
     def hush(self):
         for _, token in ([self.current[:2]] if self.current else []) + self.queue:
             self.events.append({"type": "spoken", "token": token, "ok": False, "cut": True})

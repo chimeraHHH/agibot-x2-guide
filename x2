@@ -43,6 +43,7 @@ T
 
 # ---------- 在哪里运行 ----------
 direct(){ [ -f "$home/direct" ]; }                      # 不用容器，直接在机器人系统里跑
+practice(){ [ -f "$home/sim" ]; }                       # 没有机器人，机体用仿真的
 have_podman(){ command -v podman >/dev/null; }
 running(){ [ "$(podman inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; }
 installed(){ direct || { have_podman && quiet podman container exists "$name"; }; }
@@ -83,39 +84,43 @@ python(){  # 电脑上用的 Python，至少 3.10
   die "需要 Python 3.10 或更新版本"
 }
 
+watcher(){ watch=(python3 -m pc2.watch); ! practice || watch+=(--sim); }  # 看护进程的命令行，写进数组 watch
+
 image_used(){ cat "$home/image" 2>/dev/null || echo "$own_image"; }
 
 # ---------- 安装 ----------
 cmd_install(){
-  local base="" boot=1 mode=box
+  local base="" boot=1 mode=box sim=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --no-start) boot=0 ;;
       --direct) mode=direct ;;
+      --sim) sim=1 ;;
       --base) base="${2:?--base 后面写镜像名}"; shift ;;
-      *) die "不认识 $1。可用 --no-start（装好先不启动）、--direct（不用容器）、--base 镜像（换基础镜像）" ;;
+      *) die "不认识 $1。可用 --no-start（装好先不启动）、--direct（不用容器）、--base 镜像（换基础镜像）、--sim（没有机器人时演练安装，机体用仿真的）" ;;
     esac; shift
   done
   [ "$(id -u)" != 0 ] || die "请用机器人自带的 agi 用户运行，不要用 root 或 sudo"
   ! local_ips | grep -qx 10.0.1.40 || die "这里是运控计算单元（10.0.1.40），官方禁止在上面运行二次开发程序。请登录 10.0.1.41"
   [ -r /opt/ros/humble/setup.bash ] || die "没有 /opt/ros/humble。这个命令要在机器人的开发计算单元上运行；电脑上练习用 ./x2 sim"
   case "$app/" in "$HOME"/aimdk*) warn "程序放在 ~/aimdk 下，固件升级会被清掉。建议挪到 $HOME 下再装" ;; esac
-  [ -e "$sdk/version" ] || [ -d "$sdk/src/aimdk_msgs" ] || die "没有找到 SDK（$sdk）。请把和固件同版本的 SDK 解压到这里"
+  [ "$sim" = 1 ] || [ -e "$sdk/version" ] || [ -d "$sdk/src/aimdk_msgs" ] || die "没有找到 SDK（$sdk）。请把和固件同版本的 SDK 解压到这里"
   mkdir -p "$home"; chmod 700 "$home"
   quiet stop_all || true
   if [ "$mode" = direct ]; then : >"$home/direct"; else rm -f "$home/direct"; fi
+  if [ "$sim" = 1 ]; then : >"$home/sim"; warn "仿真安装：一切照真机来，但不会控制机器人"; else rm -f "$home/sim"; fi
 
   step 1/6 "运行环境"
   if direct; then say "直接在机器人系统里运行。固件升到 v1.2.0 后要改用容器：重新执行 ./x2 install"; else image "$base"; fi
   step 2/6 "语音模型和运行库"
   inside python3 -m pc2.ops.fetch "$home" --from "$app"
   step 3/6 "SDK 消息"
-  inside "$app/deploy/msgs.sh" "$sdk"
+  if practice; then say "仿真安装用不到，跳过"; else inside "$app/deploy/msgs.sh" "$sdk"; fi
   step 4/6 "场地文件和口令"
   inside python3 -m pc2 init
   step 5/6 "开机自启"
-  direct || { quiet podman rm -f -t 12 "$name" || true; local args; box
-    podman create --name "$name" --log-driver k8s-file --log-opt max-size=20mb "${args[@]}" "$(image_used)" "$app/deploy/enter.sh" python3 -m pc2.watch >/dev/null; }
+  direct || { quiet podman rm -f -t 12 "$name" || true; local args watch; box; watcher
+    podman create --name "$name" --log-driver k8s-file --log-opt max-size=20mb "${args[@]}" "$(image_used)" "$app/deploy/enter.sh" "${watch[@]}" >/dev/null; }
   autostart
   step 6/6 "启动和体检"
   if [ "$boot" = 1 ]; then cmd_start && cmd_doctor || true; else say "已装好，没有启动。准备好后运行 ./x2 start"; fi
@@ -142,10 +147,10 @@ image(){
 }
 
 autostart(){
-  local pre="" start stop
+  local pre="" start stop watch; watcher
   [ ! -x /usr/bin/agirun ] || pre="/usr/bin/agirun "    # 官方要求：自启程序要通过它进入 agi 沙盒
   if direct; then
-    start="$pre$app/deploy/enter.sh python3 -m pc2.watch"; stop=""
+    start="$pre$app/deploy/enter.sh ${watch[*]}"; stop=""
   else
     start="$pre$(command -v podman) start --attach $name"; stop="ExecStop=$pre$(command -v podman) stop -t 12 $name"
   fi
@@ -197,8 +202,8 @@ cmd_start(){
   rm -f "$home/logs/port"
   if units && [ -f "$unit" ]; then systemctl --user start "$name"
   elif direct; then
-    mkdir -p "$home/logs"
-    nohup setsid "$app/deploy/enter.sh" python3 -m pc2.watch >>"$home/logs/run.log" 2>&1 </dev/null &
+    local watch; watcher; mkdir -p "$home/logs"
+    nohup setsid "$app/deploy/enter.sh" "${watch[@]}" >>"$home/logs/run.log" 2>&1 </dev/null &
   else podman start "$name" >/dev/null; fi
   say "正在启动"
   for _ in $(seq 90); do
@@ -237,8 +242,9 @@ host_check(){
     [ "$was" = "$app" ] || { say "  ! 正在用的程序在 $was，不是这个目录"; say "      → 要换成这个版本就运行 ./x2 install"; }
     if grep -qE '[[:space:]]$' /etc/subgid 2>/dev/null; then say "  ✗ /etc/subgid 行尾有空格，容器会缺权限"; say "      → sudo sed -i 's/[[:space:]]*\$//' /etc/subgid && podman system migrate"; fi
   fi
+  if practice; then say "  ! 现在是仿真安装，不会控制机器人"; say "      → 接真机前重新运行 ./x2 install"; fi
   was="$(cat "$home/msgs/version" 2>/dev/null || true)"
-  [ "$was" = "$(cat "$sdk/version" 2>/dev/null || echo 未知)" ] || { say "  ✗ SDK 版本变了（装的是 ${was:-无}）"; say "      → 固件升级后要重新运行 ./x2 install"; }
+  practice || [ "$was" = "$(cat "$sdk/version" 2>/dev/null || echo 未知)" ] || { say "  ✗ SDK 版本变了（装的是 ${was:-无}）"; say "      → 固件升级后要重新运行 ./x2 install"; }
   if units && quiet systemctl --user is-enabled "$name"; then
     if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then say "  ✓ 开机自动运行"
     else say "  ! 开机自启已设置，但可能要登录一次才会运行"; say "      → 重启机器人验证；不行就让技术支持执行 loginctl enable-linger agi"; fi

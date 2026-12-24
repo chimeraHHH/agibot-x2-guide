@@ -23,12 +23,14 @@ usage(){
   ./x2 install         安装或升级，设置开机自启，最后体检
   ./x2 start|stop|restart|status|logs
   ./x2 doctor          体检：哪里不对、怎么办
+  ./x2 voice           语音自检：不用麦克风，看模型好不好、有多快
   ./x2 pin             换店员口令
   ./x2 skill list      技能清单；./x2 skill 技能名 单独调用并等结果
   ./x2 report [日期]   生成日报和账本备份
   ./x2 backup / restore 文件    备份、恢复场地资料和账本（换机器人时用）
   ./x2 ready           把自带语音助手还给机器人
   ./x2 run             在前台运行，调试用
+  ./x2 shell [命令]    进入运行环境，例如 ./x2 shell ros2 topic list
   ./x2 image           把运行环境存成文件，重装时不用再联网构建
   ./x2 uninstall       停用并移除，数据保留
 
@@ -267,6 +269,8 @@ case "${1:-help}" in
   logs) need; shift; cmd_logs "$@" ;;
   doctor) shift; cmd_doctor "$@" ;;
   image) need; cmd_image ;;
+  voice) shift; inside python3 -m pc2.speech.check "$@" ;;
+  shell) shift; [ $# -gt 0 ] || set -- bash; inside "$@" ;;
   uninstall) cmd_uninstall ;;
   run) shift; need; ! running || die "已经在后台运行。先 ./x2 stop 再前台调试"; inside python3 -m pc2 run "$@" ;;
   status|init|pin|report|backup|restore|ready|skill)

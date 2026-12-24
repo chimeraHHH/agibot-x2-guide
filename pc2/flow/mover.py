@@ -64,6 +64,7 @@ class Mover:
         self.stamp = stamp or (lambda: int(now() * 1000))
         self.job: Job | None = None
         self.bars: list[str] = []  # 外部给的禁行理由，例如地上有水
+        self.closed = False  # 程序正在退出，不再出发
         self._last_task = 0
         self.stale: dict | None = None  # 上次运行没有收尾的任务，要先让它停下
 
@@ -102,6 +103,8 @@ class Mover:
     def go(self, goal: str, follow=False, purpose="") -> tuple[Job | None, str]:
         if self.active:
             return None, "正在走另一段路"
+        if self.closed:
+            return None, "程序正在退出"
         why = self.blockers()
         if why:
             return None, "、".join(why)

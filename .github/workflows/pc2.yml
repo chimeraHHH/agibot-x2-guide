@@ -2,24 +2,55 @@ name: X2 software checks
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  pc2:
+  code:
+    name: 程序测试
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Python and ARM64 wheel checks
+      - name: 导购程序
+        run: |
+          python3 -m pip install --quiet numpy
+          ./x2 selftest
+          python3 -m pc2_tests.score
+          ./x2 skill check
+      - name: 早期三维仿真
         run: |
           ./sim test
           ./sim validate
-          ./x2 selftest
-          ./x2 check
-          python3 -m venv "$RUNNER_TEMP/audio"
-          "$RUNNER_TEMP/audio/bin/python" -m pip install --only-binary=:all: -r deploy/asr.txt
-          "$RUNNER_TEMP/audio/bin/python" -c 'from faster_whisper import WhisperModel'
-      - name: ROS 2 Humble with isolated CI message types
+  robot:
+    # 在真正的 ARM64 上按真机步骤装一遍：无 root 容器、官方 SDK 消息、语音模型、开机自启，再接模拟机器人营业
+    name: ARM64 装机演练
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 准备与机器人相同的目录
         run: |
-          docker pull ros:humble-ros-base
-          docker run --rm --network none --volume "$PWD:/repo:ro" -w /repo ros:humble-ros-base bash tools/ros_contract.sh
+          command -v podman >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq podman; }
+          podman --version
+          docker pull -q ros:humble-ros-base
+          id="$(docker create ros:humble-ros-base)"
+          docker cp "$id:/opt/ros" /tmp/ros
+          sudo mv /tmp/ros /opt/ros
+          docker rm "$id"
+          # 智元官网公开的 SDK，只在运行时下载，不放进仓库
+          curl -fsSL --retry 3 --max-time 1200 -o /tmp/sdk.zip https://file.agibot.com/ci_cd/artifacts/lingxi/sdk/aimdk/v1.1.0-rc10-p1/aimdk-aarch64-faf4c945-artifacts.zip
+          echo "dc80fe5d2907881ed77beb230680867efac6bd28b458f83d2ff4e9479abe3615  /tmp/sdk.zip" | sha256sum -c
+          unzip -q /tmp/sdk.zip -d /tmp/sdk
+          mv /tmp/sdk/aimdk-* "$HOME/aimdk"
+          sudo loginctl enable-linger "$USER"
+      - name: 装机演练
+        env:
+          X2_MIRROR: http://ports.ubuntu.com
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          tools/rehearse.sh --base nvcr.io/nvidia/l4t-base:r36.2.0

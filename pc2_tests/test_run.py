@@ -203,6 +203,21 @@ class Looping(Folder):
         self.assertEqual(e.exception.code, 3)
         self.assertEqual(len(w.events("crash")), 3)
 
+    def test_shutdown_on_the_way_home_does_not_set_off_again(self):
+        w = World()
+        self.addCleanup(lambda: w.led.close())
+        g, lo = w.site["points"]["shoes"], Loop(w.sv, self.home, tick=0.0)
+        w.body.x, w.body.y = g["x"], g["y"]  # 开机时不在接待点，会自己往回走
+        w.run(40, until=lambda: w.sv.mode == "back" and w.body.speed > 0.1)
+        self.assertEqual(w.sv.mode, "back")
+        lo.stop, lo.once = True, lambda: w.run(0.05) and 0.0 or 0.0  # 用虚拟时钟推进
+        w.sv.close = lambda: None
+        lo.run()
+        w.run(20)
+        self.assertEqual([e["outcome"] for e in w.events("nav_end")], ["cancelled"])
+        self.assertEqual(len(w.events("nav_start")), 1, "停下之后不能又自己出发")
+        self.assertLess(w.body.speed, 0.01)
+
     def test_sign_of_life_carries_the_walk(self):
         w, lo = self.loop()
         r, out = os.pipe()

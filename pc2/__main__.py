@@ -112,6 +112,7 @@ class Loop:
             time.sleep(self.once())
             self.nightly()
             self.rehearse()
+        self.sv.mover.closed = True  # 停稳之前主循环还要转，不能让它又自己出发回接待点
         self.sv.mover.cancel("程序退出")
         end = time.monotonic() + 4
         while self.sv.mover.active and time.monotonic() < end:  # 确认停稳再退

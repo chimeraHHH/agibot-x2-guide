@@ -556,7 +556,7 @@ class BeforeMarking(unittest.TestCase):
                     if n % 4 == 0:
                         w.sv.hear(rng.choice(short), near=True)
                         w.run(0.3)
-            self.assertFalse(w.led.events("crash"))
+            self.assertFalse(w.events("crash"))
 
     def test_the_tour_only_promises_places_it_can_reach(self):
         w = self.shop()
